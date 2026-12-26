@@ -1,4 +1,7 @@
 /* The Mixer tab: MXMixerControllerProFire2626 and all it holds, rebuilt from 1.1.4. Lengths are the nib's, through MXZ. */
+#import "Status.h"
+#import "Visor.h"
+#import "AuxMix.h"
 #import "Window.h"
 #import "Mixer.h"
 #import "../agent/ProFireModel.h"
@@ -222,7 +225,10 @@ static int Segment(double dB) { if (dB <= -64) return 0; return MAX(1, MIN(22, (
 #pragma mark Desk
 
 /* The boxes and scales behind the strips. */
-@interface MXMixerBackgroundView : NSView @property (nonatomic) int auxRowCount; @end
+@interface MXMixerBackgroundView : NSView
+@property (nonatomic) int auxRowCount;
+@property (nonatomic, copy) NSMenu *(^rowMenu)(int row);              /* from 1, the top one */
+@end
 @implementation MXMixerBackgroundView { MXThemeElement *_panel; }
 - (void)setAuxRowCount:(int)n { _auxRowCount = n; self.needsDisplay = YES; }
 + (CGFloat)meterPanelBottom:(int)rows { return MXZ(RowsBottom + RowHeight * rows + (rows ? 7 : 14)); }
@@ -249,7 +255,17 @@ static int Segment(double dB) { if (dB <= -64) return 0; return MAX(1, MIN(22, (
         for (int i = 0; i < 7; i++) [self mark:MeterMarks[i] y:y + round(h - h * log(fabs(MeterMarks[i]) + 1) / 4.1588831) lines:NSZeroRect first:!i];
     }
 }
-- (void)mouseDown:(NSEvent *)e { [self.window makeFirstResponder:nil]; }
+/* An aux row's menu: a click on its name or between its knobs, or the right button anywhere on it. */
+- (int)rowAt:(NSPoint)p {
+    for (int i = 0; i < _auxRowCount; i++) if (NSPointInRect(p, NSMakeRect(MXZ(7), MXZ(RowsBottom + RowHeight * i), self.bounds.size.width - MXZ(17), MXZ(41)))) return _auxRowCount - i;
+    return 0;
+}
+- (NSView *)hitTest:(NSPoint)p {                                     /* the strips and the names lie on top: only controls keep their clicks */
+    NSView *v = [super hitTest:p]; if (!v || ![self rowAt:[self convertPoint:p fromView:self.superview]]) return v;
+    return [v isKindOfClass:MXLinkedSliderView.class] || [v isKindOfClass:NSButton.class] ? v : self;
+}
+- (NSMenu *)menuForEvent:(NSEvent *)e { int row = [self rowAt:[self convertPoint:e.locationInWindow fromView:nil]]; return row && _rowMenu ? _rowMenu(row) : nil; }
+- (void)mouseDown:(NSEvent *)e { [self.window makeFirstResponder:nil]; NSMenu *m = [self menuForEvent:e]; if (m) [NSMenu popUpContextMenu:m withEvent:e forView:self]; }
 /* Scrolling right beside a fader or on a knob's corner counts as on it: a fader is only 15 points wide. */
 - (MXLinkedSliderView *)sliderNear:(NSPoint)p {
     for (NSView *desk in self.subviews) for (NSView *strip in desk.subviews) for (NSView *v in strip.subviews)
@@ -266,7 +282,9 @@ static int Segment(double dB) { if (dB <= -64) return 0; return MAX(1, MIN(22, (
 - (NSView *)view;
 - (void)connect:(NSMutableDictionary *)channel device:(id)generalSettings;
 - (void)showRows:(int)n;
+- (void)showVisors:(BOOL)on;                                         /* then showRows: */
 - (void)setSoloActive:(BOOL)any;
+- (void)markSources;
 - (id)part:(NSString *)outlet;
 @end
 @implementation MXCartridgeController {
@@ -276,7 +294,7 @@ static int Segment(double dB) { if (dB <= -64) return 0; return MAX(1, MIN(22, (
     IBOutlet MXAuxKnobView *fAux1L, *fAux2L, *fAux3L, *fAux4L, *fAux5L, *fAux6L, *fAux7L, *fAux1R, *fAux2R, *fAux3R, *fAux4R, *fAux5R, *fAux6R, *fAux7R;
     IBOutlet NSButton *fAuxRowMuteButton1, *fAuxRowMuteButton2, *fAuxRowMuteButton3, *fAuxRowMuteButton4, *fAuxRowMuteButton5, *fAuxRowMuteButton6, *fAuxRowMuteButton7;
     IBOutlet NSTextField *fAuxLabel1, *fAuxLabel2, *fAuxLabel3, *fAuxLabel4, *fAuxLabel5, *fAuxLabel6, *fAuxLabel7;
-    NSMutableDictionary *_channel; NSMapTable<NSView *, NSArray *> *_places;
+    NSMutableDictionary *_channel; NSMapTable<NSView *, NSArray *> *_places, *_round;
 }
 - (id)part:(NSString *)outlet { return [self valueForKey:outlet]; }
 - (NSView *)view { return fCartridgeView; }
@@ -288,6 +306,14 @@ static int Segment(double dB) { if (dB <= -64) return 0; return MAX(1, MIN(22, (
     MXZoomTree(fCartridgeView);
     for (NSView *v in fCartridgeView.subviews) if ([v isKindOfClass:NSButton.class]) for (NSString *k in @[@"link", @"mute", @"solo", @"row-add", @"row-remove"]) if ([((NSButton *)v).image.name hasPrefix:k]) [self light:(NSButton *)v kind:k from:[frames objectForKey:v]];
     for (NSView *v in fCartridgeView.subviews) [_places setObject:@[@([[frames objectForKey:v] rectValue].origin.y), @(v.frame.origin.y)] forKey:v];
+}
+/* The visor stands where the round button was, about its middle; showRows moves either. */
+- (void)showVisors:(BOOL)on {
+    if (!_round) { _round = [NSMapTable strongToStrongObjectsMapTable]; for (MXMenuButton *b in @[fInputSelectorL, fInputSelectorR]) [_round setObject:@[@(b.frame.origin.x), [NSValue valueWithSize:b.frame.size], [_places objectForKey:b]] forKey:b]; }
+    for (MXMenuButton *b in @[fInputSelectorL, fInputSelectorR]) {
+        NSArray *was = [_round objectForKey:b], *place = was[2]; NSSize z = [was[1] sizeValue], v = on ? MXVisorSize() : z; CGFloat y = round([place[1] doubleValue] + (z.height - v.height) / 2) - MXZ(1.5);      /* between the tab's edge and the meters */
+        b.visor = on; b.frame = NSMakeRect(round([was[0] doubleValue] + (z.width - v.width) / 2), b.frame.origin.y, v.width, v.height); [_places setObject:@[place[0], on ? @(y) : place[1]] forKey:b];
+    }
 }
 - (void)light:(NSButton *)b kind:(NSString *)kind from:(NSValue *)frame {   /* placed by its middle, so left and right stay mirrored */
     NSButtonCell *old = b.cell; MXLightedButtonCell *c = [[MXLightedButtonCell alloc] initTextCell:@""]; c.kind = kind; [c setButtonType:[kind hasPrefix:@"row"] ? NSButtonTypeMomentaryChange : NSButtonTypePushOnPushOff];
@@ -301,14 +327,18 @@ static int Segment(double dB) { if (dB <= -64) return 0; return MAX(1, MIN(22, (
         if ([v isKindOfClass:MXLinkedSliderView.class] && ![v isKindOfClass:MXPanKnobView.class]) [v bind:@"linkActive" toObject:fChannelSettings withKeyPath:@"selection.link" options:nil];
         if ([v isKindOfClass:MXPeakMeterView.class]) for (NSString *k in @[@"peakHoldDelay", @"peakHoldClipsOnly"]) if (g[k]) [v bind:k toObject:fDeviceSettings withKeyPath:[@"selection." stringByAppendingString:k] options:nil];
     }
-    for (NSString *k in @[@"muteL", @"muteR", @"soloL", @"soloR"]) if (channel[k]) [channel addObserver:self forKeyPath:k options:0 context:NULL];
+    for (NSString *k in @[@"muteL", @"muteR", @"soloL", @"soloR", @"mixerSourceL", @"mixerSourceR"]) if (channel[k]) [channel addObserver:self forKeyPath:k options:0 context:NULL];
 }
 - (void)observeValueForKeyPath:(NSString *)k ofObject:(id)o change:(NSDictionary *)c context:(void *)x {
+    if ([k hasPrefix:@"mixerSource"]) { [self markSources]; return; }
     if ([_channel[@"link"] boolValue]) {                             /* a linked pair is muted and soloed together */
         NSString *other = [[k substringToIndex:4] stringByAppendingString:[k hasSuffix:@"L"] ? @"R" : @"L"];
         if ([_channel[other] boolValue] != [_channel[k] boolValue]) [_channel setValue:_channel[k] forKey:other];
     }
     if ([k hasPrefix:@"solo"] && _soloChanged) _soloChanged();
+}
+- (void)markSources {                                                /* by the setting: the matrix can leave a channel without a source, and the menus' separators are what tag 0 finds */
+    for (NSString *side in @[@"L", @"R"]) { MXMenuButton *b = [self part:[@"fInputSelector" stringByAppendingString:side]]; int s = [_channel[[@"mixerSource" stringByAppendingString:side]] intValue]; b.selectionIsInvalid = !s || ![b.menu itemWithTag:s].isEnabled; b.needsDisplay = YES; }
 }
 - (void)setSoloActive:(BOOL)any {                                    /* silent because another channel is soloed: half lit */
     for (NSString *side in @[@"L", @"R"]) { NSButton *b = [self part:[@"fMuteButton" stringByAppendingString:side]]; ((MXLightedButtonCell *)b.cell).halfLit = any && ![_channel[[@"solo" stringByAppendingString:side]] boolValue]; b.needsDisplay = YES; }
@@ -362,10 +392,12 @@ static int Segment(double dB) { if (dB <= -64) return 0; return MAX(1, MIN(22, (
     MXChannelLabelTextField *last = nil, *first = nil;
     for (MXCartridgeController *s in _strips) for (NSString *side in @[@"L", @"R"]) { MXChannelLabelTextField *f = [s part:[@"fChannelLabel" stringByAppendingString:side]]; f.previous = last; last.next = f; last = f; if (!first) first = f; }
     last.next = first; first.previous = last; _ready = YES;
+    fMixerBackgroundView.rowMenu = ^(int row) { return [me menuOfRow:row]; };
     [self observeSettings:@[@"auxRowCount"] context:@"rows"];
     [self observeSettings:@[@"sampleRate", @"opticalPortBMode", @"activeSoftwareReturns", @"activeInputsAnalog", @"activeInputsCoaxSPDIF", @"activeInputsOpticalPortA", @"activeInputsOpticalPortB"] context:@"sources"];
-    [self resetMenus]; [self showSolo]; [self showRows];
+    [self resetMenus]; [self showSolo]; [self showStyle]; [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(showStyle) name:MXPanelStyleChanged object:nil];
 }
+- (void)showStyle { for (MXCartridgeController *s in _strips) [s showVisors:MXPrefs.enhanced]; [self showRows]; }
 - (void)observeValueForKeyPath:(NSString *)p ofObject:(id)o change:(NSDictionary *)c context:(void *)x { if (![(__bridge id)x isEqual:@"rows"]) [self resetMenus]; [self showRows]; }
 
 - (void)showRows {
@@ -380,6 +412,22 @@ static BOOL OptionDown(void) { return (NSApp.currentEvent.modifierFlags & NSEven
 - (IBAction)collapseAuxRow:(id)s { int n = self.visibleRows; if (n > 1) [fDeviceSettings setValue:@(OptionDown() ? 1 : n - 1) forKeyPath:@"selection.auxRowCount"]; }
 - (IBAction)expandAuxRow:(id)s { int n = self.visibleRows; if (n < AuxRows && !self.highRate) [fDeviceSettings setValue:@(OptionDown() ? AuxRows : n + 1) forKeyPath:@"selection.auxRowCount"]; }
 
+static NSDictionary *CopiedMix;
+- (NSMenu *)menuOfRow:(int)row {
+    NSMenu *m = [[NSMenu alloc] initWithTitle:@""]; m.autoenablesItems = NO; [m addItemWithTitle:[NSString stringWithFormat:@"Aux %d", row] action:nil keyEquivalent:@""].enabled = NO; [m addItem:NSMenuItem.separatorItem];
+    void (^add)(NSString *, SEL) = ^(NSString *title, SEL s) { NSMenuItem *i = [m addItemWithTitle:title action:s keyEquivalent:@""]; i.target = self; i.tag = row; };
+    add(@"Copy Mix", @selector(copyMix:)); if (CopiedMix) add(@"Paste Mix", @selector(pasteMix:)); int n = self.visibleRows; BOOL room = !self.highRate && n < AuxRows;
+    add(room ? [NSString stringWithFormat:@"Duplicate Mix to Aux %d", n + 1] : @"Duplicate Mix", @selector(duplicateMix:)); m.itemArray.lastObject.enabled = room;
+    [m addItem:NSMenuItem.separatorItem]; add(@"Clear Mix", @selector(clearMix:)); return m;
+}
+- (void)copyMix:(NSMenuItem *)i { CopiedMix = MXCopyMix(self.device.persistent.content, (int)i.tag); }
+- (void)pasteMix:(NSMenuItem *)i { if (CopiedMix) MXPasteMix(CopiedMix, self.device.persistent.content, (int)i.tag); }
+- (void)clearMix:(NSMenuItem *)i { MXClearMix(self.device.persistent.content, (int)i.tag); }
+/* To the first row below: the others stay, their numbers are what the router sends to the outputs. */
+- (void)duplicateMix:(NSMenuItem *)i {
+    int n = self.visibleRows; if (self.highRate || n >= AuxRows) return;
+    MXPasteMix(MXCopyMix(self.device.persistent.content, (int)i.tag), self.device.persistent.content, n + 1); [fDeviceSettings setValue:@(n + 1) forKeyPath:@"selection.auxRowCount"];
+}
 - (NSMenu *)sourcesMenu {                                            /* tags 1, 2, 3...: the order of the unit's routing pairs */
     NSMenu *m = [[NSMenu alloc] initWithTitle:@""]; m.autoenablesItems = NO; int tag = 1;
     for (NSDictionary *s in [self.device valueForKey:@"inputChannelSources"]) {
@@ -394,7 +442,8 @@ static BOOL OptionDown(void) { return (NSApp.currentEvent.modifierFlags & NSEven
 }
 - (void)resetMenus {
     [self.device validateMixPoints]; NSMenu *menu = [self sourcesMenu];
-    for (MXCartridgeController *s in _strips) for (NSString *side in @[@"L", @"R"]) { MXMenuButton *b = [s part:[@"fInputSelector" stringByAppendingString:side]]; b.menu = [menu copy]; b.selectionIsInvalid = b.selectedItem && !b.selectedItem.isEnabled; }
+    for (MXCartridgeController *s in _strips) for (NSString *side in @[@"L", @"R"]) { MXMenuButton *b = [s part:[@"fInputSelector" stringByAppendingString:side]]; b.menu = [menu copy]; }
+    for (MXCartridgeController *s in _strips) [s markSources];
 }
 - (void)showSolo {
     BOOL any = NO; for (NSDictionary *p in [self.device.persistent valueForKeyPath:@"selection.channelPairs"]) any |= [p[@"soloL"] boolValue] || [p[@"soloR"] boolValue];
@@ -447,6 +496,13 @@ int MXTestMixer(id windowController) {
     CGFloat full = w.window.frame.size.height; NSView *knob5 = [m testPart:@"fAux5L" strip:1]; is("seven rows", m.visibleRows, 7); [m collapseAuxRow:nil]; is("a row less, saved", [m setting:@"auxRowCount"], 6);
     is("the window is lower", full - w.window.frame.size.height, MXZ(762) - MXZ(762 - RowHeight)); for (int i = 0; i < 9; i++) [m collapseAuxRow:nil]; is("one row stays", m.visibleRows, 1); is("row 5 is hidden", knob5.isHidden, 1);
     for (int i = 0; i < 9; i++) [m expandAuxRow:nil]; is("seven again", m.visibleRows, 7); is("the window as before", w.window.frame.size.height, full); is("row 5 is back", knob5.isHidden, 0);
+    NSMutableDictionary *gs = [d.persistent.content valueForKey:@"generalSettings"]; NSMenu *(^rowMenu)(int) = ^(int row) { return [m menuOfRow:row]; }; void (^choose)(int, NSString *) = ^(int row, NSString *title) { NSMenu *x = rowMenu(row); NSInteger at = [x indexOfItemWithTitle:title]; if (at >= 0) [x performActionForItemAtIndex:at]; else is(title.UTF8String, 0, 1); };
+    is("nothing to paste yet", [rowMenu(1) indexOfItemWithTitle:@"Paste Mix"], -1); is("no eighth row", [rowMenu(1) itemWithTitle:@"Duplicate Mix"].enabled, 0);
+    [gs setValue:@2 forKey:@"auxRowCount"]; [gs setValue:@1 forKey:@"auxMute1"]; [gs setValue:@0 forKey:@"auxMute2"]; for (NSUInteger i = 0; i < pairs.count; i++) { [pairs[i] setValue:@(-3 - (int)i) forKey:@"aux1L"]; [pairs[i] setValue:@(-20 - (int)i) forKey:@"aux1R"]; [pairs[i] setValue:@-40 forKey:@"aux2L"]; }
+    choose(1, @"Copy Mix"); choose(1, @"Duplicate Mix to Aux 3"); is("a row more", [gs[@"auxRowCount"] intValue], 3); BOOL same = [gs[@"auxMute3"] boolValue]; for (NSDictionary *c in pairs) same &= [c[@"aux3L"] isEqual:c[@"aux1L"]] && [c[@"aux3R"] isEqual:c[@"aux1R"]] && [c[@"aux2L"] intValue] == -40; is("the same mix, the other row untouched", same, 1);
+    [pairs[0] setValue:@-60 forKey:@"aux1L"]; choose(2, @"Paste Mix"); is("pasted as it was copied", v(pairs[0], @"aux2L"), -3); is("with its mute", [gs[@"auxMute2"] intValue], 1); choose(2, @"Clear Mix"); BOOL low = [gs[@"auxMute2"] boolValue]; for (NSDictionary *c in pairs) low &= [c[@"aux2L"] intValue] == -84 && [c[@"aux2R"] intValue] == -84 && [c[@"aux3L"] intValue] > -84; is("cleared, that row only", low, 1); for (int i = 1; i <= 3; i++) [gs setValue:@0 forKey:[NSString stringWithFormat:@"auxMute%d", i]]; [gs setValue:@7 forKey:@"auxRowCount"];
+    MXMixerBackgroundView *desk = [m valueForKey:@"fMixerBackgroundView"]; NSTextField *name = [[m valueForKey:@"_names"] part:@"fAuxLabel2"]; NSPoint (^middle)(NSView *) = ^(NSView *x) { return [desk convertPoint:NSMakePoint(NSMidX(x.bounds), NSMidY(x.bounds)) fromView:x]; }; NSView *(^hit)(NSView *) = ^(NSView *x) { return [desk hitTest:[desk convertPoint:middle(x) toView:desk.superview]]; };
+    is("a name's row", [desk rowAt:middle(name)], 2); is("a click on it is the desk's", hit(name) == desk, 1); is("row 5's knob", [desk rowAt:middle(knob5)], 5); is("keeps its clicks", hit(knob5) == knob5, 1); is("a fader is in no row", [desk rowAt:middle(l)], 0);
     [p setValue:@21 forKey:@"mixerSourceL"]; MXMenuButton *menu = [m testPart:@"fInputSelectorL" strip:1]; is("ADAT B 5 at 44.1 kHz", menu.selectionIsInvalid, 0); is("the menu follows the settings", menu.selectedItem.tag, 21);
     [d.persistent setValue:@96000 forKeyPath:@"selection.generalSettings.sampleRate"]; is("not at 96", menu.selectionIsInvalid, 1); is("rows at 96", m.visibleRows, 7);
     [d.persistent setValue:@192000 forKeyPath:@"selection.generalSettings.sampleRate"]; is("one row at 192", m.visibleRows, 1); is("saved count kept", [m setting:@"auxRowCount"], 7); is("no more rows at 192", ((NSButton *)[m testPart:@"fExpandButton1" strip:99]).isEnabled, 0);
@@ -466,4 +522,18 @@ int MXTestMixer(id windowController) {
     is("top centre stays, ten rounds of the tabs", MAX(off, 0), 0); is("and the window is back in its place", NSEqualRects(start, w.window.frame), 1);
     is("meter ends", Segment(-64) * 100 + Segment(0), 22); is("meter just above silence", Segment(-63.9), 1);
     printf("mixer: %d checks, %d wrong\n", n, bad); return bad != 0;
+}
+
+int MXTestVisors(id controller, NSString *dir) {
+    __block int n = 0, bad = 0; void (^is)(const char *, BOOL) = ^(const char *what, BOOL ok) { n++; if (!ok) { bad++; printf("WRONG %s\n", what); } }; void (^settle)(void) = ^{ [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]]; };
+    MXPanelWindowController *w = controller; MXDeviceModel *d = w.deviceModel; MXPrefs.enhanced = NO; [w.tabView selectTabViewItemAtIndex:0]; settle(); MXMixerControllerProFire2626 *m = (id)w.tabView.selectedTabViewItem.identifier; NSView *all = w.window.contentView;
+    NSBitmapImageRep *(^picture)(NSString *) = ^(NSString *name) { NSSize z = all.bounds.size; NSBitmapImageRep *b = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:2 * z.width pixelsHigh:2 * z.height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0]; b.size = z; [all cacheDisplayInRect:all.bounds toBitmapImageRep:b]; if (dir) [[b representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[dir stringByAppendingFormat:@"/%@.png", name] atomically:YES]; return b; };
+    NSMutableSet *texts = [NSMutableSet set]; BOOL fits = YES; for (int s = 1; s <= 54; s++) { NSArray<NSString *> *l = MXVisorLines(s); [texts addObject:[l componentsJoinedByString:@" "]]; fits &= l[0].length <= 5 && l[1].length <= 5; } is("54 sources, 54 texts", texts.count == 54 && fits); is("the names", [MXVisorLines(24) isEqual:@[@"ADAT", @"B8"]] && [MXVisorLines(28) isEqual:@[@"SPDIF", @"OP R"]] && [MXVisorLines(45) isEqual:@[@"DAW", @"17"]] && [MXVisorLines(0)[0] isEqual:@"---"]);
+    NSData *before = picture(@"mixer-original").TIFFRepresentation; MXMenuButton *(^at)(int) = ^(int c) { return (MXMenuButton *)[m testPart:c & 1 ? @"fInputSelectorL" : @"fInputSelectorR" strip:(c - 1) / 2]; };
+    NSRect ball = at(1).frame, meter = [(NSView *)[m testPart:@"fPeakMeterView1" strip:0] frame]; MXPrefs.enhanced = YES; settle(); BOOL apart = YES, inside = YES; NSRect last = NSZeroRect;
+    for (int c = 1; c <= 18; c++) { NSRect f = at(c).frame, r = [at(c) convertRect:at(c).bounds toView:nil]; inside &= NSContainsRect(at(c).superview.bounds, f) && f.origin.y > NSMaxY(meter); apart &= c == 1 || NSMinX(r) >= NSMaxX(last); last = r; inside &= NSEqualRects(NSIntersectionRect([at(c) visibleRect], at(c).bounds), at(c).bounds); } is("each within its strip, above the meter", inside); is("none on another", apart); is("about the same middle", fabs(NSMidX(at(1).frame) - NSMidX(ball)) <= 1 && fabs(NSMidY(at(1).frame) - NSMidY(ball)) <= MXZ(2));
+    [d setSource:0 in:MXRouteMixer channel:2]; [d setSource:21 in:MXRouteMixer channel:3]; [d setSource:25 in:MXRouteMixer channel:4]; [d setSource:45 in:MXRouteMixer channel:5]; settle(); NSData *a = picture(@"mixer-visors").TIFFRepresentation; [d setSource:46 in:MXRouteMixer channel:5]; settle(); is("a change is drawn", ![a isEqual:picture(@"mixer-changed").TIFFRepresentation]);
+    is("the menu still chooses", ([at(3) selectItemWithTag:7], [at(3) storeSelection], [d sourceIn:MXRouteMixer channel:3] == 7)); [d setSource:21 in:MXRouteMixer channel:3]; NSMutableDictionary *g = [d.persistent.content valueForKey:@"generalSettings"]; [g setValue:@96000 forKey:@"sampleRate"]; settle(); is("ADAT B 5 is off at 96 kHz", ![at(3).menu itemWithTag:21].enabled); picture(@"mixer-96");
+    [g setValue:@44100 forKey:@"sampleRate"]; id rows = g[@"auxRowCount"]; [g setValue:@5 forKey:@"auxRowCount"]; settle(); is("they follow the aux rows", at(1).frame.origin.y > NSMaxY([(NSView *)[m testPart:@"fPeakMeterView1" strip:0] frame])); [g setValue:rows forKey:@"auxRowCount"];
+    for (int c = 1; c <= 18; c++) [d setSource:c <= 16 ? c : c + 12 in:MXRouteMixer channel:c]; MXPrefs.enhanced = NO; settle(); is("the original comes back, dot by dot", [before isEqual:picture(@"mixer-original-again").TIFFRepresentation]); printf("visors: %d checks, %d wrong\n", n, bad); return bad != 0;
 }

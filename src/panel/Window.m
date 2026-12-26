@@ -1,7 +1,12 @@
 #import "Window.h"
 #import "Links.h"
 #import "Updates.h"
+#import "Matrix.h"
+#import "MatrixFiles.h"
+#import "Status.h"
+#import "../agent/ProFireModel.h"
 #import <sys/sysctl.h>
+#import <IOKit/kext/KextManager.h>
 
 @interface MXDisplayNameForSampleRateTransformer : NSValueTransformer @end
 @implementation MXDisplayNameForSampleRateTransformer
@@ -95,6 +100,7 @@ enum { ClockSPDIF = 0, ClockADATA = 5, ClockADATB = 6, ClockWord = 7, ClockInter
     IBOutlet NSButton *fActiveInputAnalog, *fActiveInputSPDIF, *fActiveInputOpticalA, *fActiveInputOpticalB;
     IBOutlet MXChannelReorderingView *fChannelReorderingView;
     NSMapTable<NSMenu *, MXMenuButton *> *_buttonOfMenu;
+    MXDropButton *_drop; MXMatrixMenu *_files; MXRouteMatrix *_matrix; MXSegments *_views, *_sides; NSTextField *_route, *_orderTitle; NSMapTable<NSView *, NSValue *> *_places;      /* Enhanced; where the nib had things */
 }
 - (NSString *)labelString { return @"Router"; }
 - (void)setDevice:(MXDeviceModel *)d {
@@ -104,30 +110,65 @@ enum { ClockSPDIF = 0, ClockADATA = 5, ClockADATB = 6, ClockWord = 7, ClockInter
     [self observeSettings:@[@"opticalPortBMode"] context:PortBContext]; [self observeSettings:@[@"activeSoftwareReturns"] context:ReturnsContext];
     [self observeSettings:@[@"sampleRate", @"activeInputsAnalog", @"activeInputsCoaxSPDIF", @"activeInputsOpticalPortA", @"activeInputsOpticalPortB"] context:RateContext];
     NSMutableArray *pairs = [NSMutableArray array]; for (int i = 1; i <= 14; i++) [pairs addObject:[NSString stringWithFormat:@"outputRoutingPair%d", i]];
-    [self observeSettings:pairs context:RoutingContext];             /* the status menu and the settings file change them too */
+    [self observeSettings:[pairs arrayByAddingObjectsFromArray:PFMonoDefaults().allKeys] context:RoutingContext];             /* the status menu and the settings file change them too */
+    [self prepareEnhanced]; [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(showStyle) name:MXPanelStyleChanged object:nil];
     [self adjustForOpticalPortBMode]; [self adjustForSampleRateChange];
 }
-- (void)markInvalidMenus { for (MXMenuButton *b in _buttonOfMenu.objectEnumerator) b.selectionIsInvalid = ![deviceDescription isValidMixPointPair:b.selectedItem.tag]; }
+/* Which output pair a menu belongs to: the nib binds it to outputRoutingPairN. */
+static int PairOf(MXMenuButton *b) { return [[[b infoForBinding:NSSelectedTagBinding][NSObservedKeyPathKey] componentsSeparatedByString:@"Pair"].lastObject intValue]; }
+- (void)mark:(MXMenuButton *)b { BOOL custom = [deviceDescription outputPairIsCustom:PairOf(b)]; b.instead = custom ? @"Custom" : nil; b.selectionIsInvalid = !custom && ![deviceDescription isValidMixPointPair:b.selectedItem.tag]; }
+- (void)markInvalidMenus {
+    for (MXMenuButton *b in _buttonOfMenu.objectEnumerator) [self mark:b];
+    _orderTitle.attributedStringValue = [!MXPrefs.enhanced && deviceDescription.hasCustomInputs ? @"Input Channel Order (custom inputs)" : @"Input Channel Order" themeSectionHeaderAttributedString];
+}
+
+/* The Enhanced router takes the place of the output menus; the nib's boxes for the ports, the returns and the channel order stay, laid out anew. */
+static NSRect Zoomed(CGFloat x, CGFloat y, CGFloat w, CGFloat h) { return NSMakeRect(MXZ(x), MXZ(y), MXZ(x + w) - MXZ(x), MXZ(y + h) - MXZ(y)); }
+- (void)prepareEnhanced {
+    NSView *ports = fActiveInputAnalog.superview, *order = fChannelReorderingView.superview; _places = [NSMapTable strongToStrongObjectsMapTable];
+    for (NSView *v in [@[ports, order] arrayByAddingObjectsFromArray:[ports.subviews arrayByAddingObjectsFromArray:order.subviews]]) [_places setObject:[NSValue valueWithRect:v.frame] forKey:v];
+    for (NSView *v in fRootView.subviews) if (v != ports && v != order && [v isKindOfClass:NSClassFromString(@"MXElementGroupBox")]) [_places setObject:[NSValue valueWithRect:v.frame] forKey:v];
+    for (NSView *v in order.subviews) if ([v isKindOfClass:NSTextField.class]) _orderTitle = (NSTextField *)v;
+    _matrix = [[MXRouteMatrix alloc] initWithFrame:NSZeroRect]; _views = [[MXSegments alloc] initWithTitles:@[@"Outputs", @"DAW Inputs", @"Mixer Inputs"] widths:@[@96, @108, @116] origin:NSMakePoint(28, 588)]; _sides = [[MXSegments alloc] initWithTitles:@[@"Mono", @"Stereo"] widths:@[@66, @72] origin:NSMakePoint(372, 588)];
+    _route = [NSTextField labelWithString:@""]; _route.frame = Zoomed(520, 590, 341, 18); __weak typeof(self) me = self; __weak NSTextField *route = _route; MXRouteMatrix *table = _matrix;
+    _matrix.says = ^(NSString *s) { NSMutableAttributedString *t = [[s ?: @"" themeControlTitleAttributedString] mutableCopy]; NSMutableParagraphStyle *p = [NSMutableParagraphStyle new]; p.alignment = NSTextAlignmentRight; p.lineBreakMode = NSLineBreakByTruncatingTail; [t addAttribute:NSParagraphStyleAttributeName value:p range:NSMakeRange(0, t.length)]; route.attributedStringValue = t; };
+    __weak MXRouteMatrix *m = table; _views.picked = ^(NSInteger i) { m.view = (MXRouteView)i; [me showStyle]; }; _sides.picked = ^(NSInteger i) { m.stereo = i == 1; };
+    _drop = [[MXDropButton alloc] initWithFrame:Zoomed(869, 588, 48, 23)]; _drop.toolTip = @"Save, load and reset the matrices"; _files = [[MXMatrixMenu alloc] initWithDevice:deviceDescription view:^{ return m.view; }]; _drop.dropMenu = _files.menu;
+    for (NSView *v in @[_matrix, _views, _sides, _route, _drop]) { v.hidden = YES; [fRootView addSubview:v]; } _matrix.device = deviceDescription;
+}
+- (void)showStyle {
+    BOOL on = MXPrefs.enhanced, inputs = _matrix.view == MXRouteInputs; NSView *ports = fActiveInputAnalog.superview, *order = fChannelReorderingView.superview; NSArray *ours = @[_matrix, _views, _sides, _route, _drop];
+    for (NSView *v in _places) v.frame = [_places objectForKey:v].rectValue;
+    for (NSView *v in fRootView.subviews) v.hidden = [ours containsObject:v] ? !on : [_places objectForKey:v] ? NO : on;
+    if (on) {
+        ports.frame = Zoomed(28, 9, 683, 60); int i = 0; for (NSView *b in @[fActiveInputAnalog, fActiveInputOpticalA, fActiveInputOpticalB, fActiveInputSPDIF]) b.frame = Zoomed(14 + 164 * i++, 7, 164, 26);
+        for (NSView *v in fRootView.subviews) if ([_places objectForKey:v] && v != ports && v != order) v.frame = Zoomed(721, 9, 196, 60);
+        for (NSView *v in ports.subviews) if ([v isKindOfClass:NSTextField.class]) [v setFrameOrigin:NSMakePoint(MXZ(14), MXZ(60) - v.frame.size.height - MXZ(4))];
+        order.hidden = !inputs; order.frame = Zoomed(28, 79, 889, 60); [_orderTitle setFrameOrigin:NSMakePoint(MXZ(14), MXZ(60) - _orderTitle.frame.size.height - MXZ(4))]; fChannelReorderingView.frame = Zoomed(188, 0, 696, 60);
+        _matrix.frame = Zoomed(28, inputs ? 149 : 79, 889, inputs ? 429 : 499);
+    } else [self showPortB];
+    fChannelReorderingView.compact = on; [self markInvalidMenus]; fRootView.needsDisplay = YES;
+}
 - (void)resetMenus {
     [deviceDescription validateMixPoints]; NSMenu *menu = [deviceDescription sourcesMenuWithTarget:self action:@selector(adjustMenuButtonValidity:)]; _buttonOfMenu = [NSMapTable strongToStrongObjectsMapTable];
     for (MXMenuButton *b in @[fAnalogOut12PopUpButton, fAnalogOut34PopUpButton, fAnalogOut56PopUpButton, fAnalogOut78PopUpButton, fADATOutA12PopUpButton, fADATOutA34PopUpButton, fADATOutA56PopUpButton,
          fADATOutA78PopUpButton, fADATOutB12PopUpButton, fADATOutB34PopUpButton, fADATOutB56PopUpButton, fADATOutB78PopUpButton, fSPDIFCoaxPopUpButton, fSPDIFPortBPopUpButton]) {
-        b.menu = [menu copy]; [_buttonOfMenu setObject:b forKey:b.menu]; b.selectionIsInvalid = ![deviceDescription isValidMixPointPair:b.selectedItem.tag];
+        b.menu = [menu copy]; [_buttonOfMenu setObject:b forKey:b.menu]; [self mark:b];
     }
 }
 - (IBAction)adjustMenuButtonValidity:(NSMenuItem *)i {                /* also when chosen with the keyboard, which never gets to mouseDown: */
-    MXMenuButton *b = [_buttonOfMenu objectForKey:i.menu]; [b selectItem:i]; [b storeSelection]; b.selectionIsInvalid = ![deviceDescription isValidMixPointPair:i.tag];
+    MXMenuButton *b = [_buttonOfMenu objectForKey:i.menu]; [b selectItem:i]; [b storeSelection]; [deviceDescription setSourcePair:(int)i.tag ofOutputPair:PairOf(b)]; [self mark:b];
 }
 - (BOOL)enableADAT34 { return [self setting:@"sampleRate"] < 96001; }
 - (BOOL)enableADAT5678 { return [self setting:@"sampleRate"] < 48001; }
 - (NSAttributedString *)subtextForADATPopUp34 { return [[self enableADAT34] ? @"" : @"not available above 96 kHz" themeInertSmallControlTextAttributedString]; }
 - (NSAttributedString *)subtextForADATPopUp5678 { return [[self enableADAT5678] ? @"" : @"not available above 48 kHz" themeInertSmallControlTextAttributedString]; }
-- (void)adjustForOpticalPortBMode {
+- (void)adjustForOpticalPortBMode { [self showStyle]; [self resetMenus]; [self adjustChannelBlocks]; }
+- (void)showPortB {
     BOOL spdif = [self setting:@"opticalPortBMode"] > 0;
     fSPDIFPortBPopUpButton.hidden = fSPDIFPortBLabel.hidden = !spdif;
     for (NSView *v in @[fADATOutB12PopUpButton, fADATOutB34PopUpButton, fADATOutB56PopUpButton, fADATOutB78PopUpButton, fADATOutB12Label, fADATOutB34Label, fADATOutB56Label, fADATOutB78Label,
          fADATOutB34Subtext, fADATOutB56Subtext, fADATOutB78Subtext]) v.hidden = spdif;
-    [self resetMenus]; [self adjustChannelBlocks];
 }
 - (void)adjustForSampleRateChange {
     [self resetMenus]; [self refresh:@[@"subtextForADATPopUp5678", @"subtextForADATPopUp34", @"enableADAT34", @"enableADAT5678"]];
@@ -163,10 +204,23 @@ static NSImage *Banner(NSImage *original) {
     }];
 }
 
+/* The one in the kernel, not the file on the disk: until a restart they can differ. */
+static NSString *DriverVersion(void) {
+    NSString *const name = @"com.m-audio.driver.firewire.dice"; NSDictionary *all = CFBridgingRelease(KextManagerCopyLoadedKextInfo((__bridge CFArrayRef)@[name], (__bridge CFArrayRef)@[@"CFBundleVersion"]));
+    return all[name][@"CFBundleVersion"];
+}
+static NSString *AgentVersion(void) {
+    NSString *app = @"/Library/Application Support/M-Audio/ProFire Agent.app";
+#ifdef MX_TESTS
+    app = [NSUserDefaults.standardUserDefaults stringForKey:@"AgentPath"] ?: app;      /* the pictures show the Agent built with this panel */
+#endif
+    return [NSDictionary dictionaryWithContentsOfFile:[app stringByAppendingString:@"/Contents/Info.plist"]][@"CFBundleShortVersionString"];
+}
+
 @interface MXAboutController : MXTabItemController @end
 @implementation MXAboutController { IBOutlet NSImageView *fAboutImageView; IBOutlet MXKeyValueTextView *fSupportTextView; IBOutlet NSTextView *fCopyRightTextView; }
 - (NSString *)labelString { return @"About"; }
-enum { FooterExtra = 28 };                                           /* room for our two lines under M-Audio's */
+enum { FooterExtra = 14 };                                           /* room for our line under M-Audio's */
 - (NSSize)idealSize { NSSize s = super.idealSize; s.height += FooterExtra; return s; }
 - (void)awakeFromNib {
     [super awakeFromNib]; NSView *foot = fCopyRightTextView.enclosingScrollView; if (!foot || fRootView.frame.size.height > super.idealSize.height) return;
@@ -176,19 +230,18 @@ enum { FooterExtra = 28 };                                           /* room for
 - (void)setDevice:(MXDeviceModel *)d {
     [super setDevice:d]; MXReplaceLinks(fRootView);
     fAboutImageView.imageAlignment = NSImageAlignTopLeft; fAboutImageView.imageScaling = NSImageScaleNone; fAboutImageView.image = Banner(MXThemeImage([d valueForKey:@"aboutGraphicName"]));
-    fCopyRightTextView.string = [[d valueForKey:@"aboutCopyRightString"] ?: @"" stringByAppendingFormat:
-        @"\n64-bit panel, Agent and driver changes: OpenAudio DICE MAFW %@, © 2026 Bernardo Sardinha.\nIndependent and non-commercial. Not made, endorsed or supported by M-Audio or inMusic.", MXOurVersion()];
+    fCopyRightTextView.string = [[d valueForKey:@"aboutCopyRightString"] ?: @"" stringByAppendingString:@"\nOpenAudio mod \u00a9 2026 Bernardo Sardinha. Independent; not made, endorsed or supported by M-Audio or inMusic."];
     NSDictionary *os = [NSDictionary dictionaryWithContentsOfFile:@"/System/Library/CoreServices/SystemVersion.plist"]; NSString *unknown = MXLocalized(@"<unknown>");
     uint64_t hz = 0, guid = [[d valueForKey:@"GUID"] unsignedLongLongValue]; size_t n = sizeof hz; sysctlbyname("hw.cpufrequency", &hz, &n, NULL, 0);
-    int cores = 0; n = sizeof cores; sysctlbyname("hw.ncpu", &cores, &n, NULL, 0); char cpu[128] = ""; n = sizeof cpu; sysctlbyname("machdep.cpu.brand_string", cpu, &n, NULL, 0);
+    char cpu[128] = ""; n = sizeof cpu; sysctlbyname("machdep.cpu.brand_string", cpu, &n, NULL, 0);
     NSString *brand = @(cpu); for (NSString *w in @[@"(R)", @"(TM)", @"CPU", @"Genuine"]) brand = [brand stringByReplacingOccurrencesOfString:w withString:@" "];
     brand = [brand componentsSeparatedByString:@"@"].firstObject; NSMutableArray *words = [[brand componentsSeparatedByString:@" "] mutableCopy]; [words removeObject:@""];
     void (^row)(NSString *, NSString *) = ^(NSString *k, NSString *v) { [self->fSupportTextView setValue:v forKey:MXLocalized(k)]; };
     row(@"Hardware:", [d.displayName stringByAppendingFormat:@" (%llX)", guid & 0x3fffff]);
     row(@"Firmware:", d.firmwareVersion ?: unknown);
-    row(@"Software:", [NSString stringWithFormat:@"%@, based on 1.1.4", MXOurVersion()]);
-    row(@"OS:", os ? [NSString stringWithFormat:@"%@ %@ %@", os[@"ProductName"], os[@"ProductUserVisibleVersion"], os[@"ProductBuildVersion"]] : unknown);
-    row(@"Code:", [NSString stringWithFormat:@"%@ %d %@ %@", MXLocalized(@"64-bit"), cores, [words componentsJoinedByString:@" "], [NSString stringWithFormat:hz > 1000000000 ? @"%.3g GHz" : @"%.3g MHz", hz / (hz > 1000000000 ? 1e9 : 1e6)]]);
+    row(@"Driver:", [NSString stringWithFormat:@"%@  Agent: %@  Panel: %@", DriverVersion() ?: @"off", AgentVersion() ?: @"none", MXOurVersion()]);
+    row(@"OS:", os ? [NSString stringWithFormat:@"%@ %@", os[@"ProductName"], os[@"ProductUserVisibleVersion"]] : unknown);
+    row(@"CPU:", [NSString stringWithFormat:hz ? @"%@ %.3g GHz" : @"%@", [words componentsJoinedByString:@" "], hz / 1e9]);
     [fSupportTextView tile];
 }
 - (IBAction)goToSenderTooltipURL:(NSView *)sender { MXOpenLink(sender); }

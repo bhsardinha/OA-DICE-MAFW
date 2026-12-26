@@ -8,6 +8,22 @@ Eight preamps, 26 channels in, 26 out, and a mixer inside the box: the ProFire 2
 
 <p align="center"><a href="https://github.com/bhsardinha/OA-DICE-MAFW/releases/latest"><b>⬇ Download the latest version</b></a> · free, for Intel Macs</p>
 
+## The router M-Audio never gave you
+
+The original panel routes outputs, in stereo pairs, and stops there. The new **router matrix** opens the rest of the interface, **one mono channel at a time**:
+
+- **Record your aux mixes.** Send any of the 7 stereo aux sends straight to your DAW's inputs: headphone mixes, submixes and stems, summed inside the interface.
+- **Record the mixer itself.** Mixer Out goes to any pair of DAW inputs, with no cable from an output back to an input.
+- **Loopback.** What one program plays, another can record: a browser, a call, a synth, your DAW's own master.
+- **Any source to any place.** Analog, ADAT, S/PDIF, DAW playback, aux sends and Mixer Out, to all 28 outputs and all 26 DAW inputs. The mixer's 18 channels take any input or DAW channel.
+- **Save your routings** and bring them back with two clicks.
+
+<p align="center"><img src="docs/images/panel-matrix.png" width="820" alt="The router matrix: aux sends and Mixer Out going to DAW inputs"></p>
+
+The mixer gets **amber displays** that name the source of every channel. It is all in **Window › Panel Style › Enhanced**; the panel opens in the original look, and you switch whenever you like. [How to use it](docs/ENHANCED.md).
+
+<p align="center"><img src="docs/images/panel-mixer-enhanced.png" width="820" alt="The mixer with amber source displays"></p>
+
 ## Where it comes from
 
 The starting point is **M-Audio's ProFire 2.4.4**, the last official package. This is an unofficial mod of it, with four parts:
@@ -32,6 +48,9 @@ How each one was found and corrected: [the driver, fault by fault](docs/DRIVER.m
 
 ## What is new
 
+- **Router matrix,** mono, for outputs, DAW inputs and mixer inputs: aux sends and Mixer Out into your DAW, loopback, and matrices you can save.
+- **Amber source displays** on every mixer channel.
+- **Copy, paste, duplicate and clear aux mixes:** click an aux row, and one headphone mix becomes the start of the next.
 - **Six studio presets,** at 48 kHz: mixing in the box, recording with headphone cues, and mixing or recording through outboard gear with 16 or 24 channels. Each has an [A4 routing guide](docs/routing/) to print. You can save and load your own.
 - **Menu bar icon:** mixer output fader, mute for all outputs, the source of every output, sample rate and clock.
 - **Undo and redo,** trackpad and scroll wheel on every fader and knob, and a window that can be enlarged up to 200%.
@@ -46,7 +65,7 @@ How each one was found and corrected: [the driver, fault by fault](docs/DRIVER.m
 | Analog | 8 in with preamps, 8 out, 2 headphone outputs |
 | Digital | 2 × ADAT, S/PDIF |
 | Internal mixer | 18 channels, up to 7 stereo aux sends |
-| Router | a source for every pair of outputs |
+| Router | any source to each output and each DAW input, in mono or stereo |
 
 For now this project is for the **ProFire 2626** only.
 
@@ -67,7 +86,7 @@ To remove everything, run the Uninstall app from the disk image.
 
 <table>
 <tr>
-<td align="center"><img src="docs/images/panel-router.png" width="400" alt="Router tab"><br><sub>Router: a source for every pair of outputs</sub></td>
+<td align="center"><img src="docs/images/panel-router.png" width="400" alt="Router tab"><br><sub>Router, original style: a source for every pair of outputs</sub></td>
 <td align="center"><img src="docs/images/panel-settings.png" width="400" alt="Settings tab"><br><sub>Settings: clock, volume knob, standalone mode</sub></td>
 </tr>
 <tr>
@@ -77,6 +96,7 @@ To remove everything, run the Uninstall app from the disk image.
 
 ## More
 
+- **[The Enhanced panel](docs/ENHANCED.md):** the matrix, recording aux mixes, loopback, step by step
 - **[Technical guide](docs/TECHNICAL.md):** each part in detail, building from source
 - **[How the parts work together](docs/ARCHITECTURE.md)** · **[The driver, fault by fault](docs/DRIVER.md)** · **[What each control does](docs/2626-manual-reference.md)**
 - **Questions or a problem?** [Open an issue](https://github.com/bhsardinha/OA-DICE-MAFW/issues).

@@ -27,6 +27,18 @@ int main(int argc, char **argv) { @autoreleasepool {
     r = PFMakeRouting(f, PF2626, 96000); CHECK(r.in[0] == 16 && r.in[1] == 2 && r.out[0] == 16 && r.out[1] == 2 && srcOf(&r, 0xbc) == 0x14 && srcOf(&r, 0x14) == 0xc0);
     r = PFMakeRouting(f, PF2626, 192000); CHECK(r.in[0] == 8 && r.in[1] == 6 && r.out[0] == 8 && r.out[1] == 6 && srcOf(&r, 0xc0) == 0x10 && srcOf(&r, 0xc2) == 0x12);
 
+    /* Mono: one side swapped, one source for many, none, a loopback, the mix to the computer. The channel counts stay. */
+    d = PFMakeRouting(with(f, @{PFOutputKey(3): @32, PFOutputKey(4): @31, PFOutputKey(5): @1, PFOutputKey(6): @1, PFOutputKey(7): @(PFMonoNone), PFInputKey(1): @29, PFInputKey(26): @70, PFInputKey(17): @69, PFInputKey(2): @(PFMonoNone)}), PF2626, 44100);
+    r = PFMakeRouting(f, PF2626, 44100); CHECK(srcOf(&d, 0x52) == 0xb3 && srcOf(&d, 0x53) == 0xb2 && srcOf(&d, 0x54) == 0x50 && srcOf(&d, 0x55) == 0x50 && srcOf(&d, 0x56) >> 4 == 0xf && srcOf(&d, 0x57) == 0xb7);
+    CHECK(srcOf(&d, 0xb0) == 0xb0 && srcOf(&d, 0xb1) >> 4 == 0xf && srcOf(&d, 0xb2) == 0x52 && srcOf(&d, 0xc0) == 0x20 && srcOf(&d, 0xc9) == 0x21 && d.count == r.count && !memcmp(d.in, r.in, sizeof r.in) && !memcmp(d.out, r.out, sizeof r.out));
+    CHECK(PFOutputSource(f[@"generalSettings"], 1) == 69 && PFOutputSource(f[@"generalSettings"], 2) == 70 && PFOutputSource(f[@"generalSettings"], 3) == 31); int order[26]; CHECK(PFInputOrder(f[@"generalSettings"], 44100, order) == 26 && order[0] == 1 && order[8] == 9 && order[25] == 26);
+    d = PFMakeRouting(with(f, @{PFOutputKey(1): @13}), PF2626, 96000); CHECK(srcOf(&d, 0x50) >> 4 == 0xf); CHECK(PFMonoDefaults().count == 54 && [PFSourceName(29) isEqual:@"DAW 1"] && [PFSourceName(56) isEqual:@"Aux 1 R"] && [PFSourceName(24) isEqual:@"ADAT B 8"]);
+    CHECK([PFMakeChannelNames(with(f, @{PFInputKey(1): @29}), PF2626, 44100)[@"IOAudioEngineChannelNames"][@"InputChannel1"] isEqual:@"Input DAW 1"]);
+    srandom(3); for (int i = 0; i < 300; i++) {                          /* whatever the settings: it fits, no destination is fed twice */
+        NSMutableDictionary *g = [NSMutableDictionary dictionary]; for (NSString *k in PFMonoDefaults()) g[k] = @(random() % 100); g[@"opticalPortBMode"] = @(i & 1); d = PFMakeRouting(with(f, g), PF2626, (int[]){44100, 96000, 192000}[i % 3]); CHECK(d.count <= PFMaxRoutes);
+        for (uint32_t x = 0; x < d.count; x++) for (uint32_t y = 0; y < x; y++) CHECK((d.route[x] & 0xff) != (d.route[y] & 0xff));
+    }
+
     for (int i = 0; i < 2; i++) {                                       /* mute: every output, nothing else */
         NSDictionary *x = i ? s : f; int m = i ? PF610 : PF2626; r = PFMakeRouting(x, m, 44100); d = PFMakeRouting(with(x, @{PFMuteKey: @1}), m, 44100); int outs = 0;
         for (uint32_t j = 0; j < r.count; j++) { uint32_t b = r.route[j] >> 4 & 0xf; if (b < 2 || b == 4 || b == 5) { outs++; CHECK(d.route[j] == (0xff00 | (r.route[j] & 0xff))); } else CHECK(d.route[j] == r.route[j]); }

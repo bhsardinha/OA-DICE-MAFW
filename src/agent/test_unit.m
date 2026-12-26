@@ -78,6 +78,8 @@ int main(int argc, char **argv) { @autoreleasepool {
 
     [u changeSettings:with(t, @{PFMuteKey: @1})]; [u check]; for (uint32_t d = 0x50; d < 0x58; d++) CHECK([u sourceOf:d] == 0xff);
     CHECK([u sourceOf:0xb0] == 0x50 && [u sourceOf:0x20] == 0x50 && u->streams == 1); [u changeSettings:t]; [u check]; CHECK([u sourceOf:0x50] == 0xb0);   /* the computer still records while muted */
+    { int st = u->streams; [u changeSettings:with(t, @{PFOutputKey(3): @32, PFOutputKey(4): @31, PFInputKey(26): @29})]; [u check]; CHECK([u sourceOf:0x52] == 0xb3 && [u sourceOf:0x53] == 0xb2 && [u sourceOf:0xc9] == 0xb0 && u->streams == st && u.loaded);      /* mono routes and a loopback, the sound goes on */
+      [u changeSettings:t]; [u check]; CHECK([u sourceOf:0x52] == 0xb2 && [u sourceOf:0xc9] == 0x01 && u->streams == st); }
     [u changeSettings:with(t, @{@"activeSoftwareReturns": @8})]; [u check]; CHECK(u->streams == 2); [u changeSettings:t]; [u check]; CHECK(u->streams == 3);      /* at once, both times */
 
     int r = u->routers; [u standalone]; [u check]; CHECK(u->routers == r); [u check]; CHECK(u->routers == r + 3 && [u sourceOf:0x50] == 0xb0);              /* lost: seen twice, then loaded */

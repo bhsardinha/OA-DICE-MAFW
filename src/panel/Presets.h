@@ -7,4 +7,6 @@
 @property (nonatomic, readonly) NSMenu *menu;                         /* made anew each time it opens */
 @end
 NSArray<NSDictionary *> *MXPresets(void);
+NSArray<NSString *> *MXFilesIn(NSString *folder);                     /* the user's: names without .plist, sorted */
+NSString *MXAskForName(NSString *title, NSString *text, NSString *kind, NSString *folder);      /* asks before it replaces; nil: cancelled */
 int MXTestPresets(MXPanelWindowController *w);                        /* offline */

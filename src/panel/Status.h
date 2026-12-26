@@ -3,8 +3,12 @@
 
 @interface MXPrefs : NSObject                                        /* of this Mac, not of the interface */
 @property (class, nonatomic) BOOL showInDock, showInMenuBar, launchAtLogin;      /* one of the first two is always on */
+@property (class, nonatomic) BOOL enhanced;                     /* NO: the original's Router tab and its round source buttons in the Mixer */
++ (void)tryStyles;                                                   /* from now on the style is only remembered here, Original first */
 + (void)updateLaunchAgentIfMoved;
 @end
+
+extern NSString *const MXPanelStyleChanged;
 
 @protocol MXStatusOwner <NSObject>
 @property (nonatomic, readonly) MXDeviceModel *deviceModel;          /* nil: no interface */

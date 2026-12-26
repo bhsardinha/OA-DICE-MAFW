@@ -8,7 +8,12 @@ python3 - "$S/Units.plist" "$F" <<'P'
 import datetime, plistlib, sys
 preset = next(p for p in plistlib.load(open("src/panel/Presets.plist", "rb")) if p["name"] == "Record and cue in the box")
 plistlib.dump(preset["settings"], open(sys.argv[2], "wb"))
+# the matrix's picture: aux 1 to 3 to the DAW's inputs 17 to 22, Mixer Out to 23 and 24, DAW 1 and 2 back to 25 and 26
+preset["settings"]["generalSettings"].update({f"openAudioInput{17 + i}": s for i, s in enumerate([55, 56, 57, 58, 59, 60, 69, 70, 29, 30])})
+plistlib.dump(preset["settings"], open(sys.argv[2] + ".matrix", "wb"))
 plistlib.dump({"D6C0000123456": {"firmware": "1.0.10", "name": "ProFire 2626", "read": datetime.datetime(2026, 12, 25)}}, open(sys.argv[1], "wb"))
 P
-CFFIXED_USER_HOME="$W/home" "build/panel-tests/OA DICE MAFW.app/Contents/MacOS/OA DICE MAFW" --settings "$F" --meters --shots "$W/out"
+shoot() { CFFIXED_USER_HOME="$W/home" "build/panel-tests/OA DICE MAFW.app/Contents/MacOS/OA DICE MAFW" -PanelZoom 1.15 -AgentPath "$PWD/build/agent/ProFire Agent.app" --settings "$F" --meters --shots "$W/$1"; }
+mkdir "$W/matrix"; shoot out; mv "$F.matrix" "$F"; shoot matrix
 for t in Mixer Router Settings About; do cp "$W/out/$t.png" "docs/images/panel-$(echo $t | tr A-Z a-z).png"; done
+cp "$W/matrix/Mixer-Enhanced.png" docs/images/panel-mixer-enhanced.png; cp "$W/matrix/Router-Enhanced.png" docs/images/panel-matrix.png

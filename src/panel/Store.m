@@ -29,8 +29,9 @@ static NSDictionary *Step(NSDictionary *d, NSDictionary *known) {
 }
 static NSString *StepName(NSDictionary *step) {
     static NSArray<NSArray *> *names; if (!names) names = @[@[@"level", @"Level"], @[@"mute", @"Mute"], @[@"pan", @"Pan"], @[@"auxRow", @"Aux Rows"], @[@"aux", @"Aux Send"], @[@"label", @"Name"], @[@"link", @"Link"], @[@"mixerSource", @"Mixer Source"], @[@"outputRouting", @"Output Source"],
-        @[@"activeInputs", @"Active Inputs"], @[@"activeSoftware", @"Software Returns"], @[@"masterVolume", @"Volume Knob"], @[@"inputChannelOrdering", @"Channel Order"], @[@"opticalPortB", @"Optical Port B"], @[@"standalone", @"Standalone"]];
+        @[@"openAudioOutput", @"Output Source"], @[@"openAudioInput", @"DAW Input"], @[@"activeInputs", @"Active Inputs"], @[@"activeSoftware", @"Software Returns"], @[@"masterVolume", @"Volume Knob"], @[@"inputChannelOrdering", @"Channel Order"], @[@"opticalPortB", @"Optical Port B"], @[@"standalone", @"Standalone"]];
     NSMutableSet *found = [NSMutableSet set]; for (NSString *p in step[@"paths"]) { NSString *n = @"Change"; for (NSArray *x in names) if ([p.lastPathComponent hasPrefix:x[0]]) { n = x[1]; break; } [found addObject:n]; }
+    BOOL aux = YES, sends = NO; for (NSString *p in step[@"paths"]) { aux &= [p.lastPathComponent hasPrefix:@"aux"]; sends |= [p hasPrefix:@"/channelPairs"]; } if (aux && sends && [step[@"paths"] count] > 2) return @"Aux Mix";      /* a linked knob moves two */
     return !step ? nil : found.count == 1 ? found.anyObject : @"Several Changes";
 }
 
@@ -150,9 +151,10 @@ int MXTestStore(id controller) {
     [source.menu performActionForItemAtIndex:[source indexOfItemWithTag:33]]; wait(0.3); is("a mixer source, without the mouse", [PFReadSettings(file)[@"channelPairs"][4][@"mixerSourceL"] intValue] == 33);
     NSTabViewItem *settings = w.tabView.tabViewItems[2]; [w.tabView selectTabViewItem:settings]; NSTextField *(^notLocked)(void) = ^NSTextField *{ NSMutableArray *v = [NSMutableArray arrayWithObject:settings.view]; for (NSUInteger i = 0; i < v.count; i++) { NSDictionary *b = [v[i] infoForBinding:NSHiddenBinding]; if ([b[NSObservedKeyPathKey] hasSuffix:@"syncLocked"]) return v[i]; [v addObjectsFromArray:[v[i] subviews]]; } return nil; };
     is("no lock warning", notLocked() && notLocked().hidden); d.syncLocked = NO; is("a lock warning", !notLocked().hidden); d.syncLocked = YES; is("gone again", notLocked().hidden); [w.tabView selectTabViewItemAtIndex:0];
-    uint16_t peak[PFMeters]; for (int i = 0; i < PFMeters; i++) peak[i] = 4095; [w.window orderFrontRegardless]; wait(0.2);
+    uint16_t peak[PFMeters]; for (int i = 0; i < PFMeters; i++) peak[i] = 4095; NSInteger level = w.window.level; w.window.level = NSStatusWindowLevel; [w.window orderFrontRegardless];      /* meters rest in a covered window, and the user's may cover this one */
+    for (int i = 0; i < 30 && !(w.window.occlusionState & NSWindowOcclusionStateVisible); i++) wait(0.1); is("the test's window is not covered", (w.window.occlusionState & NSWindowOcclusionStateVisible) != 0);
     PFPublishPeaks([[d valueForKey:@"GUID"] unsignedLongLongValue], peak); MXUpdateMeters(w);
-    is("the Agent's levels reach the meters", [[[(id)mixer testPart:@"fPeakMeterView1" strip:0] valueForKey:@"_lit"] intValue] == 22); [w.tabView selectTabViewItem:w.tabView.tabViewItems[1]];
+    is("the Agent's levels reach the meters", [[[(id)mixer testPart:@"fPeakMeterView1" strip:0] valueForKey:@"_lit"] intValue] == 22); w.window.level = level; [w.tabView selectTabViewItem:w.tabView.tabViewItems[1]];
 
     /* Undo and redo. */
     NSMutableDictionary *us = [d.persistent.content valueForKey:@"channelPairs"][6], *ug = [d.persistent.content valueForKey:@"generalSettings"]; wait(1.1); int route = [ug[@"outputRoutingPair5"] intValue];

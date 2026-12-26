@@ -15,3 +15,4 @@ int MXTestMixer(id windowController);                                /* checks v
 @protocol MXShowsPeaks
 - (void)setPeaks:(NSArray<NSNumber *> *)dB;                          /* one per meter, the desk's order, then the output */
 @end
+int MXTestVisors(id windowController, NSString *pictures);            /* offline */

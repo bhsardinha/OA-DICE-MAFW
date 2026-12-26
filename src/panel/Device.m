@@ -7,6 +7,7 @@
     NSString *dir = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"Devices"];
     NSDictionary *about = [NSDictionary dictionaryWithContentsOfFile:[dir stringByAppendingFormat:@"/%@.plist", name]];
     _factory = [NSDictionary dictionaryWithContentsOfFile:[dir stringByAppendingFormat:@"/%@ factory settings.plist", name]];
+    if (_factory) _factory = PFMergeSettings(_factory, @{@"generalSettings": PFMonoDefaults()});       /* ours, all off */
     if (!about || !_factory) { NSLog(@"no description or factory settings for %@", name); return nil; }
     _about = [about mutableCopy]; _about[@"GUID"] = @(guid);
     NSDictionary *all = saved ? PFMergeSettings(_factory, saved) : _factory;
@@ -58,5 +59,25 @@
     }
     return m;
 }
+static NSString *PairKey(int pair) { return [NSString stringWithFormat:@"outputRoutingPair%d", pair]; }
+- (NSMutableDictionary *)general { return [_persistent.content valueForKey:@"generalSettings"]; }
+- (int)inputCount { int s[PFMonoInputs]; return PFInputOrder(self.general, [self.general[@"sampleRate"] intValue], s); }
+- (int)usualSourceOfInput:(int)c { int s[PFMonoInputs], n = PFInputOrder(self.general, [self.general[@"sampleRate"] intValue], s); return c <= n ? s[c - 1] : 0; }
+- (BOOL)hasCustomInputs { for (int c = 1, n = self.inputCount; c <= n; c++) if ([self.general[PFInputKey(c)] intValue]) return YES; return NO; }
+- (int)sourceIn:(MXRouteView)v channel:(int)c {
+    if (v == MXRouteOutputs) return PFOutputSource(self.general, c);
+    if (v == MXRouteMixer) return [[_persistent.content valueForKey:@"channelPairs"][(c - 1) / 2][c & 1 ? @"mixerSourceL" : @"mixerSourceR"] intValue];
+    int own = [self.general[PFInputKey(c)] intValue]; return !own ? [self usualSourceOfInput:c] : own <= PFMonoSources ? own : 0;
+}
+- (void)put:(int)v at:(NSString *)k { if ([self.general[k] intValue] != v || !self.general[k]) [self.general setValue:@(v) forKey:k]; }
+- (void)setSource:(int)s in:(MXRouteView)v channel:(int)c {
+    if (v == MXRouteMixer) { [[_persistent.content valueForKey:@"channelPairs"][(c - 1) / 2] setValue:@(s) forKey:c & 1 ? @"mixerSourceL" : @"mixerSourceR"]; return; }
+    if (v == MXRouteInputs) { [self put:s == [self usualSourceOfInput:c] ? 0 : s ?: PFMonoNone at:PFInputKey(c)]; return; }
+    int l = c & 1 ? s : PFOutputSource(self.general, c - 1), r = c & 1 ? PFOutputSource(self.general, c + 1) : s, pair = (c + 1) / 2;
+    if ((!l && !r) || (l & 1 && r == l + 1)) { [self setSourcePair:(l + 1) / 2 ofOutputPair:pair]; return; }
+    [self put:l ?: PFMonoNone at:PFOutputKey(2 * pair - 1)]; [self put:r ?: PFMonoNone at:PFOutputKey(2 * pair)];
+}
+- (BOOL)outputPairIsCustom:(int)p { return [self.general[PFOutputKey(2 * p - 1)] intValue] || [self.general[PFOutputKey(2 * p)] intValue]; }
+- (void)setSourcePair:(int)s ofOutputPair:(int)p { [self put:s at:PairKey(p)]; [self put:0 at:PFOutputKey(2 * p - 1)]; [self put:0 at:PFOutputKey(2 * p)]; }
 - (BOOL)isValidMixPointPair:(NSInteger)p { return p >= 0 && p < MXMixPointPairs && _valid[p]; }
 @end

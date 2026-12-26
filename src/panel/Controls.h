@@ -2,7 +2,8 @@
 
 @interface MXMenuButton : NSPopUpButton
 - (void)storeSelection;                                              /* to the bound setting */
-@property (nonatomic) BOOL selectionIsInvalid; @property (nonatomic, strong) NSImage *invalidImage;
+@property (nonatomic) BOOL visor;                                     /* a source of the mixer, shown on an LCD */
+@property (nonatomic) BOOL selectionIsInvalid; @property (nonatomic, copy) NSString *instead;      /* shown in place of the chosen title */ @property (nonatomic, strong) NSImage *invalidImage;
 @end
 /* The mixer's small square buttons: mute, solo, link, row-add, row-remove. Drawn as shapes in the colours of the original's 17-point images,
    which were blurred and lopsided at any other size. Half lit: silent because another channel is soloed. */
@@ -19,6 +20,7 @@
 @interface MXChannelReorderingView : NSView
 - (void)setBlockDescriptions:(NSArray<NSDictionary *> *)blocks;
 - (void)setChannelCount:(int)n forPortIndex:(int)port;
+@property (nonatomic) BOOL compact;                                   /* low blocks without pictures */
 - (void)tile:(BOOL)animate;                                          /* YES also stores the order */
 @end
 @interface MXTabView : NSTabView

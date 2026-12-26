@@ -38,6 +38,10 @@ A 64-bit rebuild of the ProFire control panel 1.1.4. It opens the original's win
 
 New in this version:
 
+- **Router matrix** (Window › Panel Style › Enhanced): any source to any of the 28 outputs, the 26 DAW inputs and the 18 mixer inputs, in mono or stereo. The interface's own router does the work, so aux sends, Mixer Out and DAW playback reach the DAW's inputs without a cable. Matrices can be saved, loaded and reset.
+- **Source displays** on the mixer's channels, in the same style.
+- **Aux mixes:** copy, paste, duplicate and clear a row.
+- How to use these three: [`ENHANCED.md`](ENHANCED.md).
 - **Presets:** six for common studio setups, your own, and back to factory settings. Before loading, the panel says which outputs will play at full level and what else will change.
 - **Menu bar icon,** with the most used controls. The panel can live in the menu bar or in the Dock.
 - **Undo and redo,** 100 steps.

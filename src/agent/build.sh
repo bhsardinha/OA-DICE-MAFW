@@ -12,5 +12,6 @@ clang "${flags[@]}" -o build/agent/test_unit src/agent/ProFire{Model,Unit}.m src
 build/agent/test_unit "$devices"
 clang "${flags[@]}" -o "$app/Contents/MacOS/ProFire Agent" src/agent/{main,ProFireUnit,ProFireAudio,ProFireModel,ProFireSettings}.m -framework AppKit -framework CoreAudio -framework IOKit
 cp src/agent/Info.plist "$app/Contents/"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(cat VERSION)" "$app/Contents/Info.plist"      # About shows it
 cp "$devices/ProFire 2626 factory settings.plist" "$devices/ProFire 610 factory settings.plist" "$app/Contents/Resources/Devices/"
 echo "built $app"

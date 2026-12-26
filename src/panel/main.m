@@ -6,11 +6,14 @@
    --check-updates   print what the update check finds
    Without an interface it shows only the original's "no device" window. Checks without one exist only in the build of `build.sh --tests`:
    --settings FILE   edit this file instead of a connected interface's
+   --test-router [--shots DIR]   the Enhanced router, with pictures of its three views
+   --test-visors [--shots DIR]   the sources on the Mixer's LCDs
    --test-mixer | --test-store | --test-presets | --test-status [ICONS.png]
    --shots DIR       write a picture of each tab to DIR and quit; --live: from the screen; --meters: show example levels */
 #import "Window.h"
 #import "Links.h"
 #import "Updates.h"
+#import "Matrix.h"
 #import "Mixer.h"
 #import "Presets.h"
 #import "Status.h"
@@ -35,7 +38,11 @@ static NSString *Option(NSString *name) { NSArray *a = NSProcessInfo.processInfo
     if (parts.count == 5) [[NSScanner scannerWithString:parts[3]] scanHexLongLong:&guid];
     BOOL test = shots != nil; for (NSString *a in args) if ([a hasPrefix:@"--test-"]) test = YES;
     if (file || test) {
+        [MXPrefs tryStyles]; [_keep addObject:[NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiated | NSActivityLatencyCritical reason:@"tests"]];      /* macOS slows the timers of a program without a window */
         _fixedFile = YES; [self openUnit:@{@"name": @"ProFire 2626", @"guid": @(guid)} file:file save:!test];
+        if (test && ![args containsObject:@"--live"]) { fDeviceWindowInstance.window.alphaValue = 0.01; fDeviceWindowInstance.window.ignoresMouseEvents = YES; }      /* nothing to be seen; at 0 it would count as hidden, and hidden meters rest */
+        if ([args containsObject:@"--test-router"]) exit(MXTestRouter(fDeviceWindowInstance, shots));
+        if ([args containsObject:@"--test-visors"]) exit(MXTestVisors(fDeviceWindowInstance, shots));
         if ([args containsObject:@"--test-mixer"]) exit(MXTestMixer(fDeviceWindowInstance));
         if ([args containsObject:@"--test-store"]) exit(MXTestStore(fDeviceWindowInstance));
         if ([args containsObject:@"--test-presets"]) exit(MXTestPresets(fDeviceWindowInstance));
@@ -117,7 +124,9 @@ static BOOL IsUp(NSWindow *w) { return w.isVisible || w.isMiniaturized; }
 - (NSUndoManager *)typing { NSResponder *r = NSApp.keyWindow.firstResponder; return [r isKindOfClass:NSTextView.class] && [(NSTextView *)r isEditable] ? r.undoManager ?: [NSUndoManager new] : nil; }
 - (void)undoChange:(id)x { NSUndoManager *t = self.typing; if (!t) [self.store undo]; else if (t.canUndo) [t undo]; }
 - (void)redoChange:(id)x { NSUndoManager *t = self.typing; if (!t) [self.store redo]; else if (t.canRedo) [t redo]; }
+- (void)chooseStyle:(NSMenuItem *)i { MXPrefs.enhanced = i.tag == 1; }
 - (BOOL)validateMenuItem:(NSMenuItem *)i {
+    if (i.action == @selector(chooseStyle:)) { i.state = (i.tag == 1) == MXPrefs.enhanced; return YES; }
     BOOL undo = i.action == @selector(undoChange:); if (!undo && i.action != @selector(redoChange:)) return YES;
     NSUndoManager *t = self.typing; NSString *n = undo ? self.store.undoName : self.store.redoName, *verb = undo ? @"Undo" : @"Redo";
     i.title = t || !n ? verb : [NSString stringWithFormat:@"%@ %@", verb, n]; return t ? (undo ? t.canUndo : t.canRedo) : n != nil;
@@ -140,7 +149,9 @@ static BOOL IsUp(NSWindow *w) { return w.isVisible || w.isMiniaturized; }
     m = menu(@"Edit"); [m addItemWithTitle:@"Undo" action:@selector(undoChange:) keyEquivalent:@"z"].target = self; [m addItemWithTitle:@"Redo" action:@selector(redoChange:) keyEquivalent:@"Z"].target = self; [m addItem:NSMenuItem.separatorItem]; [m addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"]; [m addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"]; [m addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"]; [m addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
     [bar addItemWithTitle:@"Presets" action:NULL keyEquivalent:@""].submenu = _barPresets.menu;
     m = menu(@"Window"); int n = 1; for (NSString *t in @[@"Mixer", @"Router", @"Settings", @"About"]) [m addItemWithTitle:t action:@selector(showTab:) keyEquivalent:@(n++).stringValue].target = self;
-    NSMenu *sizes = [[NSMenu alloc] initWithTitle:@"Panel Size"]; [m addItem:NSMenuItem.separatorItem]; [m addItemWithTitle:@"Panel Size" action:NULL keyEquivalent:@""].submenu = sizes;
+    NSMenu *styles = [[NSMenu alloc] initWithTitle:@"Panel Style"]; [m addItem:NSMenuItem.separatorItem]; [m addItemWithTitle:@"Panel Style" action:NULL keyEquivalent:@""].submenu = styles;
+    for (NSString *t in @[@"Original", @"Enhanced"]) { NSMenuItem *i = [styles addItemWithTitle:t action:@selector(chooseStyle:) keyEquivalent:@""]; i.target = self; i.tag = styles.numberOfItems - 1; }
+    NSMenu *sizes = [[NSMenu alloc] initWithTitle:@"Panel Size"]; [m addItemWithTitle:@"Panel Size" action:NULL keyEquivalent:@""].submenu = sizes;
     for (NSNumber *z in @[@100, @115, @130, @150, @175, @200]) {
         NSMenuItem *i = [sizes addItemWithTitle:[NSString stringWithFormat:z.intValue == 115 ? @"%@%% (Default)" : @"%@%%", z] action:@selector(chooseSize:) keyEquivalent:@""];
         i.target = self; i.tag = z.intValue; i.state = i.tag == lround(MXZoom() * 100) ? NSControlStateValueOn : NSControlStateValueOff;
@@ -167,10 +178,12 @@ static void Collect(NSView *v, NSString *path, NSMutableDictionary *into) {
 - (void)shoot:(NSString *)dir {
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--live"]) { [self checkLive:dir]; return; }
     MXTabView *t = fDeviceWindowInstance.tabView; NSView *v = fDeviceWindowInstance.window.contentView;
-    for (NSTabViewItem *i in t.tabViewItems) {
-        [t selectTabViewItem:i]; [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.4]]; [v layoutSubtreeIfNeeded];
+    for (int style = 0; style < 2; style++) for (NSTabViewItem *i in t.tabViewItems) {
+        if (style && ![@[@"Mixer", @"Router"] containsObject:i.label]) continue;      /* the other two have one look */
+        MXPrefs.enhanced = style; [t selectTabViewItem:i]; if (style && [i.label isEqual:@"Router"]) MXPoseMatrix(i.view);
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.4]]; [v layoutSubtreeIfNeeded];
         NSSize z = v.bounds.size; NSBitmapImageRep *b = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:2 * z.width pixelsHigh:2 * z.height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0]; b.size = z; [v cacheDisplayInRect:v.bounds toBitmapImageRep:b];
-        [[b representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[dir stringByAppendingFormat:@"/%@.png", i.label] atomically:YES];
+        [[b representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[dir stringByAppendingFormat:@"/%@%@.png", i.label, style ? @"-Enhanced" : @""] atomically:YES];
         printf("%s %g x %g\n", i.label.UTF8String, v.bounds.size.width, v.bounds.size.height);
     }
 }
@@ -191,6 +204,10 @@ static int CheckUpdates(void) {
 }
 int main(void) {
     @autoreleasepool { if ([NSProcessInfo.processInfo.arguments containsObject:@"--check-updates"]) return CheckUpdates(); }
-    @autoreleasepool { static MXPanelAppDelegate *d; d = [MXPanelAppDelegate new]; NSApplication *a = NSApplication.sharedApplication; a.delegate = d; [a run]; }
+    @autoreleasepool { static MXPanelAppDelegate *d; d = [MXPanelAppDelegate new]; NSApplication *a = NSApplication.sharedApplication; a.delegate = d;
+#ifdef MX_TESTS
+        for (NSString *s in NSProcessInfo.processInfo.arguments) if ([s hasPrefix:@"--test-"] || [s isEqual:@"--shots"]) [a setActivationPolicy:NSApplicationActivationPolicyProhibited];      /* no icon in the Dock either */
+#endif
+        [a run]; }
     return 0;
 }

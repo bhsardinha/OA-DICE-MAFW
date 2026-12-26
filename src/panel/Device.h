@@ -2,6 +2,7 @@
 #import <Cocoa/Cocoa.h>
 
 enum { MXMixPointPairs = 36 };
+typedef NS_ENUM(int, MXRouteView) { MXRouteOutputs, MXRouteInputs, MXRouteMixer };      /* the unit's outputs, the computer's inputs, the mixer's inputs */
 
 @interface MXDeviceModel : NSObject
 /* saved: a settings file, laid over the factory settings; nil for the factory settings alone. This class never touches hardware. */
@@ -14,4 +15,11 @@ enum { MXMixPointPairs = 36 };
 - (BOOL)isValidMixPointPair:(NSInteger)pair;
 /* What an output can carry; each item's tag is its pair. Call validateMixPoints first. */
 - (NSMenu *)sourcesMenuWithTarget:(id)target action:(SEL)action;
+/* Single channels, counted from 1. Sources as in ProFireModel.h, 0 for none. What a pair of M-Audio's can say is stored as that pair, the rest in settings of ours. */
+- (int)sourceIn:(MXRouteView)view channel:(int)channel;
+- (void)setSource:(int)source in:(MXRouteView)view channel:(int)channel;
+@property (nonatomic, readonly) int inputCount;                      /* the computer's inputs, at this rate and with these ports */
+@property (nonatomic, readonly) BOOL hasCustomInputs;
+- (BOOL)outputPairIsCustom:(int)pair;                                /* two sides that no source pair describes */
+- (void)setSourcePair:(int)source ofOutputPair:(int)pair;
 @end

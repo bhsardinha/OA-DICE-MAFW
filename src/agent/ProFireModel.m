@@ -33,33 +33,51 @@ static BOOL pairIsValid(NSDictionary *g, uint32_t pair, int rate) {
     return pair == 28 || pair == 35 || (pair < 35 && to96);
 }
 
-/* -[MXProFire2626Device assignRouterInputChannels:sampleRate:]: the unit's inputs, in the user's order, to the computer */
-static void inputs2626(PFRouting *r, NSDictionary *g, int rate) {
-    BOOL spdif = num(g, @"opticalPortBMode") != 0; uint32_t adat = adatChannels(rate);
-    const uint32_t block[4] = {5, 1, spdif ? 0 : 1, 0}, first[4] = {0, 0, spdif ? 6 : adat, 0};
-    const uint32_t count[4] = {num(g, @"activeInputsAnalog") ? 8 : 0, num(g, @"activeInputsOpticalPortA") ? adat : 0,
-                               num(g, @"activeInputsOpticalPortB") ? (spdif ? 2 : adat) : 0, num(g, @"activeInputsCoaxSPDIF") ? 2 : 0};
-    uint32_t stream = 0, n = 0, limit = rate <= 96000 ? 16 : 8;
-    for (NSNumber *o in g[@"inputChannelOrdering"]) {
-        unsigned p = o.unsignedIntValue; if (p > 3) continue;
-        for (uint32_t c = 0; c < count[p]; c++) {
-            add(r, block[p] << 4 | (first[p] + c), (0xb + stream) << 4 | n);
-            r->in[stream] = ++n;
-            if (stream == 0 && n >= limit) { stream = 1; n = 0; }
-        }
-    }
+/* Mono, ours: the unit routes single channels, M-Audio's settings know pairs. A source is numbered 2 * pair - 1 and 2 * pair, which for 1 to 54 is also the
+   mixer's own numbering. The pair's setting holds as long as the channel's own (PFOutputKey, PFInputKey) is 0. */
+NSString *PFOutputKey(int channel) { return [NSString stringWithFormat:@"openAudioOutput%d", channel]; }
+NSString *PFInputKey(int channel) { return [NSString stringWithFormat:@"openAudioInput%d", channel]; }
+NSDictionary *PFMonoDefaults(void) {
+    NSMutableDictionary *d = [NSMutableDictionary dictionary]; for (int i = 1; i <= PFMonoOutputs; i++) d[PFOutputKey(i)] = @0; for (int i = 1; i <= PFMonoInputs; i++) d[PFInputKey(i)] = @0; return d;
 }
-
-/* OutputEntryForOutputRoutingPair */
-static void outputPair(PFRouting *r, NSDictionary *g, int rate, int pairNumber, uint32_t dstBlock, uint32_t dstChannel) {
-    uint32_t v = [g[[NSString stringWithFormat:@"outputRoutingPair%d", pairNumber]] unsignedIntValue], block = 0xf, channel = 0;
+static int monoSource(int v) { return v > 0 && v <= PFMonoSources ? v : 0; }
+int PFOutputSource(NSDictionary *g, int channel) {
+    int own = num(g, PFOutputKey(channel)), pair = num(g, [NSString stringWithFormat:@"outputRoutingPair%d", (channel + 1) / 2]); return own ? monoSource(own) : monoSource(pair ? 2 * pair - (channel & 1) : 0);
+}
+/* The unit's inputs in the user's order, as M-Audio's software gives them to the computer. */
+int PFInputOrder(NSDictionary *g, int rate, int source[PFMonoInputs]) {
+    BOOL spdif = num(g, @"opticalPortBMode") != 0; int adat = adatChannels(rate), n = 0; const int first[4] = {1, 9, spdif ? 27 : 17, 25};
+    const int count[4] = {num(g, @"activeInputsAnalog") ? 8 : 0, num(g, @"activeInputsOpticalPortA") ? adat : 0, num(g, @"activeInputsOpticalPortB") ? (spdif ? 2 : adat) : 0, num(g, @"activeInputsCoaxSPDIF") ? 2 : 0};
+    for (NSNumber *o in g[@"inputChannelOrdering"]) { unsigned p = o.unsignedIntValue; if (p < 4) for (int c = 0; c < count[p] && n < PFMonoInputs; c++) source[n++] = first[p] + c; }
+    return n;
+}
+BOOL PFSourceIsValid(NSDictionary *g, int source, int rate) { return pairIsValid(g, (source + 1) / 2, rate); }
+NSString *PFSourceName(int s) {
+    if (s < 1 || s > PFMonoSources) return @"None";
+    NSString *side = s & 1 ? @"L" : @"R"; if (s <= 8) return [NSString stringWithFormat:@"Analog %d", s]; if (s <= 24) return [NSString stringWithFormat:@"ADAT %@ %d", s <= 16 ? @"A" : @"B", (s - 9) % 8 + 1];
+    if (s <= 28) return [NSString stringWithFormat:@"S/PDIF %@ %@", s <= 26 ? @"Coax" : @"Optical", side]; if (s <= 54) return [NSString stringWithFormat:@"DAW %d", s - 28];
+    return s <= 68 ? [NSString stringWithFormat:@"Aux %d %@", (s - 53) / 2, side] : [@"Mixer Out " stringByAppendingString:side];
+}
+/* OutputEntryForOutputRoutingPair, one side of it; 0xf0 and 0xfe are the original's two kinds of silence */
+static uint32_t sourceEntry(NSDictionary *g, int source, int rate, uint32_t side) {
+    uint32_t v = (source + 1) / 2, block = 0xf, channel = 0;
     if (pairIsValid(g, v, rate)) {
         if (!lookUp(rate <= 48000 ? out48 : rate <= 96000 ? out96 : out192, v, &block, &channel)) block = channel = 0xf;
         else if (block == 0xb || block == 0xc) block = 0xb + (v > (rate <= 96000 ? 22 : 18));
     }
     /* Kept as in the original: above 96 kHz the second stream's channel is not counted from 0 again. */
-    uint32_t src = (block << 4 | channel << 1) & 0xff;
-    add(r, src, dstBlock << 4 | dstChannel); add(r, src | 1, dstBlock << 4 | (dstChannel + 1));
+    return ((block << 4 | channel << 1) & 0xff) | (block == 0xf ? side : (uint32_t)(source - 1) & 1);
+}
+/* -[MXProFire2626Device assignRouterInputChannels:sampleRate:]: to the computer; any source may stand in for the unit's input */
+static void inputs2626(PFRouting *r, NSDictionary *g, int rate) {
+    int source[PFMonoInputs], count = PFInputOrder(g, rate, source); uint32_t stream = 0, n = 0, limit = rate <= 96000 ? 16 : 8;
+    for (int i = 0; i < count; i++) {
+        int own = num(g, PFInputKey(i + 1)); add(r, sourceEntry(g, own ? monoSource(own) : source[i], rate, i & 1), (0xb + stream) << 4 | n);
+        r->in[stream] = ++n; if (stream == 0 && n >= limit) { stream = 1; n = 0; }
+    }
+}
+static void outputPair(PFRouting *r, NSDictionary *g, int rate, int pairNumber, uint32_t dstBlock, uint32_t dstChannel) {
+    for (uint32_t s = 0; s < 2; s++) add(r, sourceEntry(g, PFOutputSource(g, 2 * pairNumber - 1 + s), rate, s), dstBlock << 4 | (dstChannel + s));
 }
 
 /* -[MXProFire2626Device assignRouterOutputChannels:sampleRate:] */
@@ -231,6 +249,9 @@ NSDictionary<NSString *, NSDictionary *> *PFMakeChannelNames(NSDictionary *setti
             case 2: port(spdif ? @"S/PDIF Port B" : @"ADAT Port B", num(g, @"activeInputsOpticalPortB") ? (spdif ? 2 : adat) : 0); break;
             case 3: port(@"S/PDIF Coax", num(g, @"activeInputsCoaxSPDIF") ? 2 : 0); break;
         }
+    }
+    if (model == PF2626) for (int i = 1; i <= channel; i++) if (num(g, PFInputKey(i))) {
+        NSString *k = [NSString stringWithFormat:@"InputChannel%d", i], *name = PFSourceName(num(g, PFInputKey(i))); names[k] = [@"Input " stringByAppendingString:name]; numbers[k] = @(i).stringValue; groups[k] = @"Input Matrix";
     }
     for (int i = 1; i <= 26; i++) {
         NSString *k = [NSString stringWithFormat:@"OutputChannel%d", i];

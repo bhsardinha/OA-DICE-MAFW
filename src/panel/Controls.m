@@ -1,4 +1,5 @@
 #import "Controls.h"
+#import "Visor.h"
 
 static void ClipToBounds(NSView *v) {                                /* apps built with the 14 SDK may be asked to draw outside their bounds */
     if (@available(macOS 14, *)) v.clipsToBounds = YES;
@@ -81,6 +82,8 @@ static void ClipToBounds(NSView *v) {                                /* apps bui
         [all appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"\t%@\t", k] attributes:bold]];
         [all appendAttributedString:[[NSAttributedString alloc] initWithString:[_entries[k] stringByAppendingString:k == _order.lastObject ? @"" : @"\n"] attributes:plain]];
         w = MAX(w, [k sizeWithAttributes:bold].width);
+        NSUInteger from = all.length - [_entries[k] length] - (k == _order.lastObject ? 0 : 1);      /* further keys within a value */
+        for (NSTextCheckingResult *m in [[NSRegularExpression regularExpressionWithPattern:@"\\b[A-Z][a-z]+:" options:0 error:NULL] matchesInString:_entries[k] options:0 range:NSMakeRange(0, [_entries[k] length])]) [all addAttributes:bold range:NSMakeRange(from + m.range.location, m.range.length)];
     }
     NSMutableParagraphStyle *p = [NSParagraphStyle.defaultParagraphStyle mutableCopy];
     p.tabStops = @[[[NSTextTab alloc] initWithType:NSRightTabStopType location:ceil(w) + 2], [[NSTextTab alloc] initWithType:NSLeftTabStopType location:ceil(w) + 6]];
@@ -173,6 +176,7 @@ static NSColor *RGB(int c) { return [NSColor colorWithCalibratedRed:(c >> 16) / 
 
 #pragma mark Menus
 
+@interface MXMenuButton () - (NSNumber *)boundTag; @end
 @interface MXPopUpButtonCell : NSPopUpButtonCell @property (nonatomic, strong) NSImage *invalidImage; @end
 @implementation MXPopUpButtonCell { NSImage *fImage; }
 - (NSImage *)image { return fImage; }
@@ -180,6 +184,9 @@ static NSColor *RGB(int c) { return [NSColor colorWithCalibratedRed:(c >> 16) / 
 - (void)drawWithFrame:(NSRect)r inView:(NSView *)v {
     static MXThemeElement *box; if (!box) box = [[MXThemeElement alloc] initWithBaseName:@"popup-control"];
     BOOL invalid = ((MXMenuButton *)v).selectionIsInvalid;
+    if (((MXMenuButton *)v).visor) {                                  /* the setting, not the menu: that has no entry for none */
+        int s = [(MXMenuButton *)v boundTag].intValue; NSInteger at = [self indexOfItemWithTag:s]; MXDrawVisor(v.bounds, s, s && at >= 0 && ![self itemAtIndex:at].isEnabled); return;
+    }
     if (fImage) {
         MXComposite(invalid && _invalidImage ? _invalidImage : fImage, r.origin, 1);
         if (invalid) MXDrawCentered([[NSAttributedString alloc] initWithString:@"!" attributes:@{NSForegroundColorAttributeName: NSColor.whiteColor, NSFontAttributeName: [NSFont menuFontOfSize:MXZFont(16)]}], r);
@@ -187,7 +194,7 @@ static NSColor *RGB(int c) { return [NSColor colorWithCalibratedRed:(c >> 16) / 
     }
     [box drawVariant:@"base" inRect:r inView:v alpha:self.isEnabled ? 1 : 0.33];
     if (self.numberOfItems < 1) return;
-    NSAttributedString *t = [self.selectedItem.title ?: @"" themeMenuTextAttributedStringWithStyle:invalid ? MXStyleDisabled | MXStyleUnavailable : self.isEnabled ? 0 : MXStyleDisabled];
+    NSAttributedString *t = [((MXMenuButton *)v).instead ?: self.selectedItem.title ?: @"" themeMenuTextAttributedStringWithStyle:invalid ? MXStyleDisabled | MXStyleUnavailable : self.isEnabled ? 0 : MXStyleDisabled];
     MXDrawCentered(t, r);
 }
 @end
@@ -222,6 +229,8 @@ static NSColor *RGB(int c) { return [NSColor colorWithCalibratedRed:(c >> 16) / 
 - (void)storeSelection {
     NSDictionary *b = [self infoForBinding:NSSelectedTagBinding]; if (b && self.selectedItem) [b[NSObservedObjectKey] setValue:@(self.selectedItem.tag) forKeyPath:b[NSObservedKeyPathKey]];
 }
+- (void)setVisor:(BOOL)on { _visor = on; self.needsDisplay = YES; }
+- (void)setInstead:(NSString *)s { if (s != _instead && ![s isEqual:_instead]) { _instead = [s copy]; self.needsDisplay = YES; } }
 - (void)setSelectionIsInvalid:(BOOL)x { if (_selectionIsInvalid != x) { _selectionIsInvalid = x; self.needsDisplay = YES; } }
 - (NSImage *)image { return ((NSCell *)self.cell).image; }
 - (void)setImage:(NSImage *)i { ((NSCell *)self.cell).image = i; self.needsDisplay = YES; if (i) [self setFrameSize:i.size]; }
@@ -238,34 +247,40 @@ static NSColor *RGB(int c) { return [NSColor colorWithCalibratedRed:(c >> 16) / 
 @implementation MXChannelBlockView { NSTextField *_text; NSImageView *_icon; }
 - (instancetype)initWithFrame:(NSRect)f {
     if ((self = [super initWithFrame:f])) {
-        NSRect b = self.bounds;
-        _text = [[NSTextField alloc] initWithFrame:NSMakeRect(NSMidX(b) - f.size.width / 2, NSMidY(b) + MXZ(13), f.size.width, MXZ(42))];
+        _text = [[NSTextField alloc] initWithFrame:NSZeroRect];
         _text.alignment = NSTextAlignmentCenter; _text.editable = _text.selectable = _text.drawsBackground = _text.bordered = _text.enabled = NO;
         _text.textColor = NSColor.whiteColor; _text.font = NSFont.controlThemeFont;
-        _icon = [[NSImageView alloc] initWithFrame:NSMakeRect(round(NSMidX(b) - MXZ(68) / 2), MXZ(14), MXZ(68), MXZ(68))]; _icon.enabled = NO;
-        [self addSubview:_text]; [self addSubview:_icon];
+        _icon = [[NSImageView alloc] initWithFrame:NSZeroRect]; _icon.enabled = NO;
+        [self addSubview:_text]; [self addSubview:_icon]; [self layOut:NO];
     } return self;
+}
+- (void)layOut:(BOOL)compact {
+    NSRect b = self.bounds; CGFloat h = compact ? MXZ(34) : MXZ(42); _icon.hidden = compact; _icon.frame = NSMakeRect(round(NSMidX(b) - MXZ(68) / 2), MXZ(14), MXZ(68), MXZ(68));
+    _text.frame = NSMakeRect(0, compact ? floor((b.size.height - h) / 2) : NSMidY(b) + MXZ(13), b.size.width, h);
 }
 - (void)setImage:(NSImage *)i { _icon.image = i; }
 - (void)setStringValue:(NSString *)s { _text.attributedStringValue = [s themePopUpLabelAttributedStringWithStyle:_channelCount ? 0 : MXStyleDisabled]; }
 - (void)setChannelCount:(int)n { _channelCount = n; _icon.alphaValue = n ? 1 : 0.4; }
 - (void)drawRect:(NSRect)d {
     uint8_t ink[] = {0x1b, 0x75, 0x33}; NSRect r = self.bounds;
-    for (int i = 0; i < 3; i++, r = NSInsetRect(r, 1, 1)) { [[NSColor whiteColorWithIntensity:ink[i]] set]; [[NSBezierPath bezierPathWithRoundedRect:r cornerRadius:MXZ(12) - i] fill]; }
+    for (int i = 0; i < 3; i++, r = NSInsetRect(r, 1, 1)) { [[NSColor whiteColorWithIntensity:ink[i]] set]; [[NSBezierPath bezierPathWithRoundedRect:r cornerRadius:MXZ(self.bounds.size.height > MXZ(60) ? 12 : 9) - i] fill]; }
 }
 - (NSView *)hitTest:(NSPoint)p { return [super hitTest:p] ? self : nil; }
 - (void)mouseDown:(NSEvent *)e { [_reorderingView startDragging:self]; }
 @end
 
-#define BlockSize MXZ(118)
-#define BlockLeft MXZ(33)
+#define BlockSize (_compact ? MXZ(126) : MXZ(118))
+#define BlockHeight (_compact ? MXZ(42) : MXZ(118))
+#define BlockLeft (_compact ? MXZ(31) : MXZ(33))
+#define BlockLow (_compact ? floor((self.bounds.size.height - BlockHeight) / 2) : 0)
 @implementation MXChannelReorderingView { NSMutableArray<MXChannelBlockView *> *_blocks; MXChannelBlockView *_dragged; id _object; NSString *_path; CGFloat _lastX; }
+- (void)setCompact:(BOOL)on { _compact = on; for (MXChannelBlockView *v in _blocks) { v.frame = NSMakeRect(v.frame.origin.x, BlockLow, BlockSize, BlockHeight); [v layOut:on]; } [self tile:NO]; self.needsDisplay = YES; }
 - (CGFloat)gap { NSUInteger n = _blocks.count; return n ? floor((self.bounds.size.width - BlockSize * (CGFloat)n) / n) : 0; }
 - (void)setBlockDescriptions:(NSArray<NSDictionary *> *)list {
     for (NSView *v in _blocks) [v removeFromSuperview];
     _blocks = [NSMutableArray array];
     for (NSDictionary *d in list) {
-        MXChannelBlockView *v = [[MXChannelBlockView alloc] initWithFrame:NSMakeRect(NSMinX(self.bounds), NSMinY(self.bounds), BlockSize, BlockSize)];
+        MXChannelBlockView *v = [[MXChannelBlockView alloc] initWithFrame:NSMakeRect(NSMinX(self.bounds), BlockLow, BlockSize, BlockHeight)];
         v.reorderingView = self; v.label = d[@"label"]; [v setImage:MXThemeImage(d[@"icon"])]; v.portIndex = [d[@"portIndex"] intValue]; v.channelCount = [d[@"channelCount"] intValue];
         [_blocks addObject:v]; [self addSubview:v];
     }
@@ -312,9 +327,9 @@ static NSColor *RGB(int c) { return [NSColor colorWithCalibratedRed:(c >> 16) / 
 }
 - (void)observeValueForKeyPath:(NSString *)p ofObject:(id)o change:(NSDictionary *)c context:(void *)x { [self sortTo:[_object valueForKeyPath:_path]]; }
 - (void)drawRect:(NSRect)d {
-    CGFloat x = 0, step = BlockSize + [self gap], side = MXZ(21), mid = floor(side / 2), top = MXZ(97), low = MXZ(58);
+    CGFloat x = 0, step = BlockSize + [self gap], side = MXZ(21), mid = floor(side / 2), top = _compact ? BlockLow + floor((BlockHeight - side) / 2) : MXZ(97), low = MXZ(58);
     for (NSUInteger i = 1; i <= _blocks.count; i++, x += step) {    /* the numbered squares and the lines from them to the blocks */
-        [NSColor.lightGrooveHighlightThemeColor set]; NSRectFill(NSMakeRect(x + mid, low, 1, top - low + 1)); NSRectFill(NSMakeRect(x + mid, low, BlockLeft - mid, 1));
+        [NSColor.lightGrooveHighlightThemeColor set]; if (_compact) NSRectFill(NSMakeRect(x + side, top + mid, BlockLeft - side, 1)); else { NSRectFill(NSMakeRect(x + mid, low, 1, top - low + 1)); NSRectFill(NSMakeRect(x + mid, low, BlockLeft - mid, 1)); }
         [NSBezierPath drawElementGroupBackground:NSMakeRect(x, top, side, side) cornerRadius:MXZ(4)];
         NSAttributedString *t = [[NSString stringWithFormat:@"%lu", (unsigned long)i] themeControlTitleAttributedString];
         MXDrawCentered(t, NSMakeRect(x, top, side, side));

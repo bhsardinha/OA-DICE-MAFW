@@ -10,6 +10,17 @@ typedef struct { uint32_t count, route[PFMaxRoutes], in[2], out[2]; } PFRouting;
 /* Ours, not in the original: this general setting feeds "Not Assigned" to every output, whatever the router says. The Agent clears it when a unit appears. */
 #define PFMuteKey @"openAudioMuteOutputs"
 
+/* Mono routes of the 2626, ours: general settings of their own, 0 as long as M-Audio's say enough. Sources: 1-8 analog, 9-24 ADAT, 25-26 coax, 27-28 optical S/PDIF,
+   29-54 computer, 55-68 aux 1 to 7, 69-70 Mixer Out. Outputs: 1-8 analog, 9-24 ADAT, 25-26 coax, 27-28 optical S/PDIF. Inputs: the computer's 1 to 26. */
+enum { PFMonoSources = 70, PFMonoOutputs = 28, PFMonoInputs = 26, PFMonoNone = 99 };
+NSString *PFOutputKey(int channel);
+NSString *PFInputKey(int channel);
+NSDictionary *PFMonoDefaults(void);                                     /* all of them, 0 */
+int PFOutputSource(NSDictionary *general, int channel);                 /* 0: none */
+int PFInputOrder(NSDictionary *general, int rate, int source[26]);      /* what the computer's inputs get without our settings; how many there are */
+BOOL PFSourceIsValid(NSDictionary *general, int source, int rate);
+NSString *PFSourceName(int source);
+
 PFRouting PFMakeRouting(NSDictionary *settings, int model, int rate);
 void PFMakeMixer(NSDictionary *settings, int model, int rate, uint32_t coefficient[PFMixerSize]);
 void PFMakeApplication(NSDictionary *settings, uint32_t q[4]);

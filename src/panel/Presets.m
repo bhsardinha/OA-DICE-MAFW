@@ -4,11 +4,13 @@
 
 NSArray<NSDictionary *> *MXPresets(void) { static NSArray *all; if (!all) all = [NSArray arrayWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"Presets" ofType:@"plist"]] ?: @[]; return all; }
 static NSString *BackupFile(MXDeviceModel *d) { return PFSupportFile([NSString stringWithFormat:@"Before preset %llX.plist", [[d valueForKey:@"GUID"] unsignedLongLongValue]]); }
-static BOOL IsActive(NSDictionary *settings, MXDeviceModel *d) { return !PFDifference(d.persistent.content, settings); }
+/* A preset that knows nothing of the mono routes means: none. Otherwise those of before would stay. */
+static NSDictionary *Whole(NSDictionary *s) { return s[@"generalSettings"] ? PFMergeSettings(@{@"generalSettings": PFMonoDefaults()}, s) : s; }
+static BOOL IsActive(NSDictionary *settings, MXDeviceModel *d) { return !PFDifference(d.persistent.content, Whole(settings)); }
 
 /* What the user should know before the sound changes. */
 static NSString *Warnings(NSDictionary *settings, MXDeviceModel *d) {
-    NSDictionary *old = d.persistent.content, *g = old[@"generalSettings"], *now = PFMergeSettings(old, settings), *n = now[@"generalSettings"]; NSMutableArray *w = [NSMutableArray array], *full = [NSMutableArray array];
+    NSDictionary *old = d.persistent.content, *g = old[@"generalSettings"], *now = PFMergeSettings(old, Whole(settings)), *n = now[@"generalSettings"]; NSMutableArray *w = [NSMutableArray array], *full = [NSMutableArray array];
     NSArray *keys = @[@"1_2", @"3_4", @"5_6", @"7_8"];
     for (NSString *k in keys) if (![n[[@"masterVolumeKnobAnalogOut" stringByAppendingString:k]] boolValue]) [full addObject:[k stringByReplacingOccurrencesOfString:@"_" withString:@"/"]];
     if (full.count) [w addObject:[NSString stringWithFormat:@"Analog Out %@ will play at full level, whatever the volume knob says. Turn down what is connected there.", [full componentsJoinedByString:@", "]]];
@@ -29,7 +31,7 @@ static void Lay(NSDictionary *d, id into) {
 }
 static BOOL Load(NSDictionary *settings, MXDeviceModel *d) {
     if (![d.persistent.content writeToFile:BackupFile(d) atomically:YES]) return NO;       /* no way back, no change */
-    Lay(settings, d.persistent.content); return YES;
+    Lay(Whole(settings), d.persistent.content); return YES;
 }
 static NSDictionary *Backup(MXDeviceModel *d) {
     NSMutableDictionary *b = [PFReadSettings(BackupFile(d)) mutableCopy]; if (!b) return nil;
@@ -38,10 +40,11 @@ static NSDictionary *Backup(MXDeviceModel *d) {
 
 /* The user's presets hold every setting of the three tabs, in the format of the settings file, which is also the original panel's. */
 static NSString *Folder(void) { NSString *f = PFSupportFile(@"Presets"); [NSFileManager.defaultManager createDirectoryAtPath:f withIntermediateDirectories:YES attributes:nil error:NULL]; return f; }
-static NSArray<NSString *> *OwnNames(void) {
-    NSMutableArray *n = [NSMutableArray array]; for (NSString *f in [NSFileManager.defaultManager contentsOfDirectoryAtPath:Folder() error:NULL]) if ([f.pathExtension isEqual:@"plist"] && ![f hasPrefix:@"."]) [n addObject:f.stringByDeletingPathExtension];
+NSArray<NSString *> *MXFilesIn(NSString *folder) {
+    NSMutableArray *n = [NSMutableArray array]; for (NSString *f in [NSFileManager.defaultManager contentsOfDirectoryAtPath:folder error:NULL]) if ([f.pathExtension isEqual:@"plist"] && ![f hasPrefix:@"."]) [n addObject:f.stringByDeletingPathExtension];
     return [n sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
 }
+static NSArray<NSString *> *OwnNames(void) { return MXFilesIn(Folder()); }
 static NSString *OwnFile(NSString *name) { return [Folder() stringByAppendingFormat:@"/%@.plist", name]; }
 static NSString *CleanName(NSString *s) {                             /* what can be a file's name; nil if nothing is left */
     s = [[s componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/:\n"]] componentsJoinedByString:@"-"]; s = [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
@@ -63,6 +66,17 @@ static id Known(id known, id v) {
 static NSDictionary *FromFile(NSString *path, MXDeviceModel *d) { NSDictionary *f = PFReadSettings(path); f = f ? Known([d valueForKey:@"factorySettings"], f) : nil; return [f[@"generalSettings"] count] ? f : nil; }
 static BOOL SaveOwn(NSString *name, MXDeviceModel *d) { NSDictionary *s = Known([d valueForKey:@"factorySettings"], d.persistent.content); return [s writeToFile:OwnFile(name) atomically:YES]; }      /* the mute is not in it */
 static NSDictionary *Factory(MXDeviceModel *d) { return PFMergeSettings([d valueForKey:@"factorySettings"], @{@"generalSettings": @{PFMuteKey: @0}}); }
+
+NSString *MXAskForName(NSString *title, NSString *text, NSString *kind, NSString *folder) {
+    NSAlert *a = [NSAlert new]; a.messageText = title; a.informativeText = text;
+    NSTextField *t = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 260, 24)]; t.placeholderString = @"Name"; a.accessoryView = t; a.window.initialFirstResponder = t; [a addButtonWithTitle:@"Save"]; [a addButtonWithTitle:@"Cancel"];
+    [NSApp activateIgnoringOtherApps:YES]; if ([a runModal] != NSAlertFirstButtonReturn) return nil;
+    NSString *name = CleanName(t.stringValue); if (!name) { NSBeep(); return nil; }
+    if ([NSFileManager.defaultManager fileExistsAtPath:[folder stringByAppendingFormat:@"/%@.plist", name]]) {
+        NSAlert *r = [NSAlert new]; r.messageText = [NSString stringWithFormat:@"Replace \u201c%@\u201d?", name]; r.informativeText = [kind stringByAppendingString:@" with this name exists already."]; [r addButtonWithTitle:@"Replace"]; [r addButtonWithTitle:@"Cancel"]; if ([r runModal] != NSAlertFirstButtonReturn) return nil;
+    }
+    return name;
+}
 
 @implementation MXPresetMenu { MXPanelWindowController *(^_window)(void); }
 - (instancetype)initWithWindow:(MXPanelWindowController *(^)(void))w { if ((self = [super init])) { _window = [w copy]; _menu = [[NSMenu alloc] initWithTitle:@"Presets"]; _menu.delegate = self; _menu.autoenablesItems = NO; } return self; }
@@ -86,14 +100,8 @@ static NSDictionary *Factory(MXDeviceModel *d) { return PFMergeSettings([d value
     if (!Load(p[@"settings"], w.deviceModel)) { NSAlert *e = [NSAlert new]; e.messageText = @"The preset was not loaded."; e.informativeText = @"The settings of now could not be kept, so there would be no way back."; [e runModal]; }
 }
 - (void)save:(NSMenuItem *)i {
-    NSAlert *a = [NSAlert new]; a.messageText = @"Save the settings as a preset"; a.informativeText = @"It keeps everything in the Mixer, Router and Settings tabs as it is now.";
-    NSTextField *t = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 260, 24)]; t.placeholderString = @"Name"; a.accessoryView = t; a.window.initialFirstResponder = t; [a addButtonWithTitle:@"Save"]; [a addButtonWithTitle:@"Cancel"];
-    [NSApp activateIgnoringOtherApps:YES]; if ([a runModal] != NSAlertFirstButtonReturn) return;
-    NSString *name = CleanName(t.stringValue); if (!name) { NSBeep(); return; }
-    if ([NSFileManager.defaultManager fileExistsAtPath:OwnFile(name)]) {
-        NSAlert *r = [NSAlert new]; r.messageText = [NSString stringWithFormat:@"Replace \u201c%@\u201d?", name]; r.informativeText = @"A preset with this name exists already."; [r addButtonWithTitle:@"Replace"]; [r addButtonWithTitle:@"Cancel"]; if ([r runModal] != NSAlertFirstButtonReturn) return;
-    }
-    if (!SaveOwn(name, _window().deviceModel)) { NSAlert *e = [NSAlert new]; e.messageText = @"The preset was not saved."; [e runModal]; }
+    NSString *name = MXAskForName(@"Save the settings as a preset", @"It keeps everything in the Mixer, Router and Settings tabs as it is now.", @"A preset", Folder());
+    if (name && !SaveOwn(name, _window().deviceModel)) { NSAlert *e = [NSAlert new]; e.messageText = @"The preset was not saved."; [e runModal]; }
 }
 - (void)open:(NSMenuItem *)i {
     NSOpenPanel *o = [NSOpenPanel openPanel]; o.allowedFileTypes = @[@"plist"]; o.directoryURL = [NSURL fileURLWithPath:Folder()]; o.message = @"Choose a preset or a settings file"; [NSApp activateIgnoringOtherApps:YES]; if ([o runModal] != NSModalResponseOK) return;
@@ -141,5 +149,8 @@ int MXTestPresets(MXPanelWindowController *w) {
     is(@"and the reset can be undone", IsActive(Backup(d), d) == NO); is(@"names", [CleanName(@" ../a/b ") isEqual:@"-a-b"] && !CleanName(@"  ") && !CleanName(@"..."));
     [@{@"generalSettings": @{@"outputRoutingPair1": @"x", @"outputRoutingPair2": @20, @"inputChannelOrdering": @[@1, @1, @1, @1], @"junk": @1}, @"channelPairs": @5} writeToFile:OwnFile(mine) atomically:YES]; NSDictionary *odd = FromFile(OwnFile(mine), d);
     is(@"of a damaged file only what makes sense", [odd isEqual:@{@"generalSettings": @{@"outputRoutingPair2": @20}}]); [@{@"other": @1} writeToFile:OwnFile(mine) atomically:YES]; is(@"another program's file", !FromFile(OwnFile(mine), d)); unlink(OwnFile(mine).fileSystemRepresentation);
+    [d setSource:30 in:MXRouteOutputs channel:1]; [d setSource:29 in:MXRouteInputs channel:3]; is(@"mono routes: not the preset any more", !IsActive(MXPresets()[0][@"settings"], d) && SaveOwn(mine, d)); [g setValue:@12 forKey:@"syncSource"];
+    is(@"a preset without any takes them away", Load(MXPresets()[0][@"settings"], d) && [d sourceIn:MXRouteOutputs channel:1] == 29 && [d sourceIn:MXRouteInputs channel:3] == 3 && IsActive(MXPresets()[0][@"settings"], d));
+    is(@"the user's own keep them", Load(FromFile(OwnFile(mine), d), d) && [d sourceIn:MXRouteOutputs channel:1] == 30 && [d sourceIn:MXRouteInputs channel:3] == 29); unlink(OwnFile(mine).fileSystemRepresentation);
     unlink(BackupFile(d).fileSystemRepresentation); printf("presets: %d checks, %d wrong\n", n, bad); return bad != 0;
 }
