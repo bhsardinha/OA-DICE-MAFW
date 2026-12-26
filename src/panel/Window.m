@@ -1,0 +1,254 @@
+#import "Window.h"
+#import "Links.h"
+#import "Updates.h"
+#import <sys/sysctl.h>
+
+@interface MXDisplayNameForSampleRateTransformer : NSValueTransformer @end
+@implementation MXDisplayNameForSampleRateTransformer
++ (Class)transformedValueClass { return NSString.class; }
++ (BOOL)allowsReverseTransformation { return YES; }
++ (void)load { @autoreleasepool { [NSValueTransformer setValueTransformer:[self new] forName:@"DisplayNameForSampleRate"]; } }
+- (id)each:(id)v with:(id (^)(id))f {
+    if (![v isKindOfClass:NSArray.class]) return v ? f(v) : nil;
+    NSMutableArray *a = [NSMutableArray array]; for (id x in v) [a addObject:f(x)]; return a;
+}
+- (id)transformedValue:(id)v {
+    return [self each:v with:^id(id x) { int r = [x intValue]; return r % 1000 < 100 ? [NSString stringWithFormat:@"%d kHz", r / 1000] : [NSString stringWithFormat:@"%d.%d kHz", r / 1000, r % 1000 / 100]; }];
+}
+- (id)reverseTransformedValue:(id)v { return [self each:v with:^id(id x) { return @((int)lround([x doubleValue] * 10) * 100); }]; }
+@end
+
+#pragma mark Tabs
+
+@implementation MXTabItemController { NSSize _ideal; }
+- (void)awakeFromNib { [super awakeFromNib]; if (!_ideal.width) _ideal = fRootView.frame.size; }   /* runs again for every nib the tab loads */
+- (NSString *)labelString { return @"Unknown"; }
+- (NSSize)idealSize { return _ideal; }
+- (NSView *)rootView { return fRootView; }
+- (MXDeviceModel *)device { return deviceDescription; }
+- (void)setDevice:(MXDeviceModel *)d { deviceDescription = d; fDeviceSettings.content = [d.persistent valueForKeyPath:@"selection.generalSettings"]; }
+- (int)setting:(NSString *)key { id v = [fDeviceSettings valueForKeyPath:[@"selection." stringByAppendingString:key]]; return [v respondsToSelector:@selector(intValue)] ? [v intValue] : 0; }
+- (void)observeSettings:(NSArray<NSString *> *)keys context:(NSString *)context {
+    for (NSString *k in keys) [fDeviceSettings addObserver:self forKeyPath:[@"selection." stringByAppendingString:k] options:0 context:(void *)context];
+}
+- (void)refresh:(NSArray<NSString *> *)keys { for (NSString *k in keys) { [self willChangeValueForKey:k]; [self didChangeValueForKey:k]; } }
+@end
+
+static NSString *const RateContext = @"rate", *const SourceContext = @"source", *const PortBContext = @"port B", *const StandaloneContext = @"standalone", *const KnobContext = @"knob", *const ReturnsContext = @"returns", *const RoutingContext = @"routing";
+enum { ClockSPDIF = 0, ClockADATA = 5, ClockADATB = 6, ClockWord = 7, ClockInternal = 12 };
+
+@interface MXHardwareSettingsController : MXTabItemController @end
+@implementation MXHardwareSettingsController {
+    IBOutlet NSObjectController *fDeviceConstants;
+    IBOutlet NSButton *fMasterVolumeControl12, *fMasterVolumeControl34, *fMasterVolumeControl56, *fMasterVolumeControl78;
+    IBOutlet MXMenuButton *fOpticalPortBModeMenuButton, *fSampleRateMenuButton, *fStandaloneConverterModeMenuButton, *fStandaloneOpticalPortBModeMenuButton, *fStandaloneSyncSourceMenuButton, *fSyncSourceMenuButton;
+}
+- (NSString *)labelString { return @"Settings"; }
+- (void)setDevice:(MXDeviceModel *)d {
+    [super setDevice:d];
+    [self observeSettings:@[@"sampleRate"] context:RateContext]; [self observeSettings:@[@"syncSource"] context:SourceContext]; [self observeSettings:@[@"opticalPortBMode"] context:PortBContext];
+    [self observeSettings:@[@"standaloneOpticalPortBMode", @"standaloneSampleRate", @"standaloneSyncSource", @"standaloneSMUXMode"] context:StandaloneContext];
+    [self observeSettings:@[@"masterVolumeKnobAnalogOut1_2", @"masterVolumeKnobAnalogOut3_4", @"masterVolumeKnobAnalogOut5_6", @"masterVolumeKnobAnalogOut7_8"] context:KnobContext];
+    [self refresh:@[@"syncSourceIsADAT", @"standaloneSampleRatesVisible", @"standaloneADATModesVisible"]]; [self showKnob];
+}
+- (void)showKnob {
+    fMasterVolumeControl12.state = [self setting:@"masterVolumeKnobAnalogOut1_2"]; fMasterVolumeControl34.state = [self setting:@"masterVolumeKnobAnalogOut3_4"];
+    fMasterVolumeControl56.state = [self setting:@"masterVolumeKnobAnalogOut5_6"]; fMasterVolumeControl78.state = [self setting:@"masterVolumeKnobAnalogOut7_8"];
+}
+- (IBAction)masterVolumeCheckboxClicked:(id)sender { [NSApp sendAction:@selector(masterVolumeControlClicked:) to:nil from:sender]; [self showKnob]; }
+
+- (int)standaloneSampleRate {
+    if ([self setting:@"standaloneSyncSource"] == ClockInternal) return [self setting:@"standaloneSampleRate"];
+    int m = [self setting:@"standaloneSMUXMode"]; return m == 0 ? 88200 : m == 1 ? 96000 : m == 2 ? 192000 : 0;
+}
+- (BOOL)standaloneSampleRatesVisible { return [self setting:@"standaloneSyncSource"] == ClockInternal; }
+- (BOOL)autoStandaloneRate { int s = [self setting:@"standaloneSyncSource"]; return s == ClockWord || s == ClockSPDIF; }
+- (BOOL)standaloneADATModesVisible { int s = [self setting:@"standaloneSyncSource"]; return s == ClockADATA || (s == ClockADATB && [self setting:@"standaloneOpticalPortBMode"] == 0); }
+- (BOOL)standalonePortBEnablesSPDIF { int r = [self standaloneSampleRate]; return r == 32000 || r == 44100 || r == 48000 || r == 88200 || r == 96000 || [self autoStandaloneRate]; }
+- (BOOL)standalonePortBEnablesADAT { int r = [self standaloneSampleRate]; return r == 88200 || r == 96000 || r == 176400 || r == 192000 || [self autoStandaloneRate]; }
+- (BOOL)syncSourceIsADAT { int s = [self setting:@"syncSource"]; return s == ClockADATA || (s == ClockADATB && [self setting:@"opticalPortBMode"] == 0); }
+- (BOOL)sampleRateMenuEnabled { return [self setting:@"syncSource"] == ClockInternal; }
+- (void)adjustOpticalPortBSetting {                                  /* leave a mode this rate does not allow */
+    int m = [self setting:@"standaloneOpticalPortBMode"]; NSString *k = @"selection.standaloneOpticalPortBMode";
+    if (m == 1 && ![self standalonePortBEnablesSPDIF]) [fDeviceSettings setValue:@0 forKeyPath:k];
+    if (m == 0 && ![self standalonePortBEnablesADAT]) [fDeviceSettings setValue:@1 forKeyPath:k];
+    fStandaloneOpticalPortBModeMenuButton.needsDisplay = YES;
+}
+- (void)observeValueForKeyPath:(NSString *)p ofObject:(id)o change:(NSDictionary *)c context:(void *)x {
+    NSString *what = (__bridge NSString *)x;
+    if (what == StandaloneContext) {
+        [self refresh:@[@"standaloneSampleRatesVisible", @"standaloneADATModesVisible", @"standalonePortBEnablesADAT", @"standalonePortBEnablesSPDIF"]];
+        [self performSelector:@selector(adjustOpticalPortBSetting) withObject:nil afterDelay:0];
+    } else if (what == SourceContext) { [self refresh:@[@"sampleRateMenuEnabled", @"syncSourceIsADAT"]]; fSyncSourceMenuButton.needsDisplay = YES; }
+    else if (what == PortBContext) { [self refresh:@[@"syncSourceIsADAT"]]; fOpticalPortBModeMenuButton.needsDisplay = YES; }
+    else if (what == RateContext) fSampleRateMenuButton.needsDisplay = YES;
+    else if (what == KnobContext) [self showKnob];
+}
+@end
+
+@interface MXRouterController : MXTabItemController @end
+@implementation MXRouterController {
+    IBOutlet MXMenuButton *fAnalogOut12PopUpButton, *fAnalogOut34PopUpButton, *fAnalogOut56PopUpButton, *fAnalogOut78PopUpButton;
+    IBOutlet MXMenuButton *fADATOutA12PopUpButton, *fADATOutA34PopUpButton, *fADATOutA56PopUpButton, *fADATOutA78PopUpButton;
+    IBOutlet MXMenuButton *fADATOutB12PopUpButton, *fADATOutB34PopUpButton, *fADATOutB56PopUpButton, *fADATOutB78PopUpButton, *fSPDIFCoaxPopUpButton, *fSPDIFPortBPopUpButton;
+    IBOutlet NSTextField *fADATOutB12Label, *fADATOutB34Label, *fADATOutB56Label, *fADATOutB78Label, *fADATOutB34Subtext, *fADATOutB56Subtext, *fADATOutB78Subtext, *fSPDIFPortBLabel;
+    IBOutlet NSButton *fActiveInputAnalog, *fActiveInputSPDIF, *fActiveInputOpticalA, *fActiveInputOpticalB;
+    IBOutlet MXChannelReorderingView *fChannelReorderingView;
+    NSMapTable<NSMenu *, MXMenuButton *> *_buttonOfMenu;
+}
+- (NSString *)labelString { return @"Router"; }
+- (void)setDevice:(MXDeviceModel *)d {
+    [super setDevice:d];
+    [fChannelReorderingView setBlockDescriptions:[d valueForKey:@"reorderableChannelBlocks"]];
+    [fChannelReorderingView bind:@"portOrder" toObject:d.persistent withKeyPath:@"selection.generalSettings.inputChannelOrdering" options:nil];
+    [self observeSettings:@[@"opticalPortBMode"] context:PortBContext]; [self observeSettings:@[@"activeSoftwareReturns"] context:ReturnsContext];
+    [self observeSettings:@[@"sampleRate", @"activeInputsAnalog", @"activeInputsCoaxSPDIF", @"activeInputsOpticalPortA", @"activeInputsOpticalPortB"] context:RateContext];
+    NSMutableArray *pairs = [NSMutableArray array]; for (int i = 1; i <= 14; i++) [pairs addObject:[NSString stringWithFormat:@"outputRoutingPair%d", i]];
+    [self observeSettings:pairs context:RoutingContext];             /* the status menu and the settings file change them too */
+    [self adjustForOpticalPortBMode]; [self adjustForSampleRateChange];
+}
+- (void)markInvalidMenus { for (MXMenuButton *b in _buttonOfMenu.objectEnumerator) b.selectionIsInvalid = ![deviceDescription isValidMixPointPair:b.selectedItem.tag]; }
+- (void)resetMenus {
+    [deviceDescription validateMixPoints]; NSMenu *menu = [deviceDescription sourcesMenuWithTarget:self action:@selector(adjustMenuButtonValidity:)]; _buttonOfMenu = [NSMapTable strongToStrongObjectsMapTable];
+    for (MXMenuButton *b in @[fAnalogOut12PopUpButton, fAnalogOut34PopUpButton, fAnalogOut56PopUpButton, fAnalogOut78PopUpButton, fADATOutA12PopUpButton, fADATOutA34PopUpButton, fADATOutA56PopUpButton,
+         fADATOutA78PopUpButton, fADATOutB12PopUpButton, fADATOutB34PopUpButton, fADATOutB56PopUpButton, fADATOutB78PopUpButton, fSPDIFCoaxPopUpButton, fSPDIFPortBPopUpButton]) {
+        b.menu = [menu copy]; [_buttonOfMenu setObject:b forKey:b.menu]; b.selectionIsInvalid = ![deviceDescription isValidMixPointPair:b.selectedItem.tag];
+    }
+}
+- (IBAction)adjustMenuButtonValidity:(NSMenuItem *)i {                /* also when chosen with the keyboard, which never gets to mouseDown: */
+    MXMenuButton *b = [_buttonOfMenu objectForKey:i.menu]; [b selectItem:i]; [b storeSelection]; b.selectionIsInvalid = ![deviceDescription isValidMixPointPair:i.tag];
+}
+- (BOOL)enableADAT34 { return [self setting:@"sampleRate"] < 96001; }
+- (BOOL)enableADAT5678 { return [self setting:@"sampleRate"] < 48001; }
+- (NSAttributedString *)subtextForADATPopUp34 { return [[self enableADAT34] ? @"" : @"not available above 96 kHz" themeInertSmallControlTextAttributedString]; }
+- (NSAttributedString *)subtextForADATPopUp5678 { return [[self enableADAT5678] ? @"" : @"not available above 48 kHz" themeInertSmallControlTextAttributedString]; }
+- (void)adjustForOpticalPortBMode {
+    BOOL spdif = [self setting:@"opticalPortBMode"] > 0;
+    fSPDIFPortBPopUpButton.hidden = fSPDIFPortBLabel.hidden = !spdif;
+    for (NSView *v in @[fADATOutB12PopUpButton, fADATOutB34PopUpButton, fADATOutB56PopUpButton, fADATOutB78PopUpButton, fADATOutB12Label, fADATOutB34Label, fADATOutB56Label, fADATOutB78Label,
+         fADATOutB34Subtext, fADATOutB56Subtext, fADATOutB78Subtext]) v.hidden = spdif;
+    [self resetMenus]; [self adjustChannelBlocks];
+}
+- (void)adjustForSampleRateChange {
+    [self resetMenus]; [self refresh:@[@"subtextForADATPopUp5678", @"subtextForADATPopUp34", @"enableADAT34", @"enableADAT5678"]];
+    NSArray<NSButton *> *all = @[fActiveInputAnalog, fActiveInputSPDIF, fActiveInputOpticalA, fActiveInputOpticalB]; int on = 0;
+    for (NSButton *b in all) on += b.state == 1;
+    for (NSButton *b in all) b.enabled = !(on == 1 && b.state == 1);  /* the last one cannot be switched off */
+    [self adjustChannelBlocks];
+}
+- (void)adjustChannelBlocks {
+    int rate = [self setting:@"sampleRate"], adat = rate < 48001 ? 8 : rate < 96001 ? 4 : 2; BOOL spdif = [self setting:@"opticalPortBMode"] != 0;
+    [fChannelReorderingView setChannelCount:fActiveInputAnalog.state ? 8 : 0 forPortIndex:0];
+    [fChannelReorderingView setChannelCount:fActiveInputSPDIF.state ? 2 : 0 forPortIndex:3];
+    [fChannelReorderingView setChannelCount:fActiveInputOpticalA.state ? adat : 0 forPortIndex:1];
+    [fChannelReorderingView setChannelCount:fActiveInputOpticalB.state ? spdif ? 2 : adat : 0 forPortIndex:2];
+}
+- (void)observeValueForKeyPath:(NSString *)p ofObject:(id)o change:(NSDictionary *)c context:(void *)x {
+    NSString *what = (__bridge NSString *)x;
+    if (what == PortBContext) [self adjustForOpticalPortBMode]; else if (what == RateContext) [self adjustForSampleRateChange]; else if (what == ReturnsContext) [self resetMenus];
+    else if (what == RoutingContext) { [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(markInvalidMenus) object:nil]; [self performSelector:@selector(markInvalidMenus) withObject:nil afterDelay:0]; }   /* once the menus have the new values */
+}
+@end
+
+@interface MXAboutController : MXTabItemController @end
+@implementation MXAboutController { IBOutlet NSImageView *fAboutImageView; IBOutlet MXKeyValueTextView *fSupportTextView; IBOutlet NSTextView *fCopyRightTextView; }
+- (NSString *)labelString { return @"About"; }
+enum { FooterExtra = 28 };                                           /* room for our two lines under M-Audio's */
+- (NSSize)idealSize { NSSize s = super.idealSize; s.height += FooterExtra; return s; }
+- (void)awakeFromNib {
+    [super awakeFromNib]; NSView *foot = fCopyRightTextView.enclosingScrollView; if (!foot || fRootView.frame.size.height > super.idealSize.height) return;
+    fRootView.autoresizesSubviews = NO; [fRootView setFrameSize:self.idealSize]; fRootView.autoresizesSubviews = YES;
+    for (NSView *v in fRootView.subviews) { NSRect f = v.frame; if (v == foot) f.size.height += FooterExtra; else f.origin.y += FooterExtra; v.frame = f; }
+}
+- (void)setDevice:(MXDeviceModel *)d {
+    [super setDevice:d]; MXReplaceLinks(fRootView);
+    fAboutImageView.imageAlignment = NSImageAlignTopLeft; fAboutImageView.imageScaling = NSImageScaleNone; fAboutImageView.image = MXThemeImage([d valueForKey:@"aboutGraphicName"]);
+    fCopyRightTextView.string = [[d valueForKey:@"aboutCopyRightString"] ?: @"" stringByAppendingFormat:
+        @"\n64-bit panel, Agent and driver changes: OpenAudio DICE MAFW %@, © 2026 Bernardo Sardinha.\nIndependent and non-commercial. Not made, endorsed or supported by M-Audio or inMusic.", MXOurVersion()];
+    NSDictionary *os = [NSDictionary dictionaryWithContentsOfFile:@"/System/Library/CoreServices/SystemVersion.plist"]; NSString *unknown = MXLocalized(@"<unknown>");
+    uint64_t hz = 0, guid = [[d valueForKey:@"GUID"] unsignedLongLongValue]; size_t n = sizeof hz; sysctlbyname("hw.cpufrequency", &hz, &n, NULL, 0);
+    int cores = 0; n = sizeof cores; sysctlbyname("hw.ncpu", &cores, &n, NULL, 0); char cpu[128] = ""; n = sizeof cpu; sysctlbyname("machdep.cpu.brand_string", cpu, &n, NULL, 0);
+    NSString *brand = @(cpu); for (NSString *w in @[@"(R)", @"(TM)", @"CPU", @"Genuine"]) brand = [brand stringByReplacingOccurrencesOfString:w withString:@" "];
+    brand = [brand componentsSeparatedByString:@"@"].firstObject; NSMutableArray *words = [[brand componentsSeparatedByString:@" "] mutableCopy]; [words removeObject:@""];
+    void (^row)(NSString *, NSString *) = ^(NSString *k, NSString *v) { [self->fSupportTextView setValue:v forKey:MXLocalized(k)]; };
+    row(@"Hardware:", [d.displayName stringByAppendingFormat:@" (%llX)", guid & 0x3fffff]);
+    row(@"Firmware:", d.firmwareVersion ?: unknown);
+    row(@"Software:", [NSString stringWithFormat:@"%@, based on 1.1.4", MXOurVersion()]);
+    row(@"OS:", os ? [NSString stringWithFormat:@"%@ %@ %@", os[@"ProductName"], os[@"ProductUserVisibleVersion"], os[@"ProductBuildVersion"]] : unknown);
+    row(@"Code:", [NSString stringWithFormat:@"%@ %d %@ %@", MXLocalized(@"64-bit"), cores, [words componentsJoinedByString:@" "], [NSString stringWithFormat:hz > 1000000000 ? @"%.3g GHz" : @"%.3g MHz", hz / (hz > 1000000000 ? 1e9 : 1e6)]]);
+    [fSupportTextView tile];
+}
+- (IBAction)goToSenderTooltipURL:(NSView *)sender { MXOpenLink(sender); }
+@end
+
+#pragma mark Window
+
+/* The nibs rely on views clipping what sticks out (RouterView has a leftover title outside its box). Since the macOS 14 SDK that is off by default. */
+static void ClipAll(NSView *v) { v.clipsToBounds = YES; for (NSView *s in v.subviews) ClipAll(s); }
+
+@implementation MXPanelWindowController {
+    IBOutlet NSWindow *fPanelWindow; IBOutlet MXTabView *fTabView; IBOutlet MXTabItemController *fTabViewItemInstance;
+    MXDeviceModel *_device; NSMutableArray *_keep; MXTabItemController *_selected; BOOL _awake; NSPoint _anchor; NSRect _placed;
+}
+- (void)awakeFromNib { [super awakeFromNib]; if (!_awake) {
+    _awake = YES; self.window = fPanelWindow;
+    /* The whole window is one layer: drawn when something changes, kept and shown by the GPU otherwise. */
+    NSView *c = fPanelWindow.contentView; c.wantsLayer = YES; c.canDrawSubviewsIntoLayer = YES; c.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
+    c.autoresizesSubviews = NO; [self layOut];
+} }   /* also runs for every tab's nib */
+- (void)layOut {                                                      /* the margins are the nib's */
+    NSView *c = fPanelWindow.contentView; NSSize s = c.bounds.size;
+    fTabView.frame = NSMakeRect(MXZ(5), MXZ(6), s.width - 2 * MXZ(5), s.height - MXZ(13)); c.needsDisplay = YES;
+}
+- (MXTabView *)tabView { return fTabView; }
+- (MXDeviceModel *)deviceModel { return _device; }
+- (void)setDeviceModel:(MXDeviceModel *)d {
+    _device = d; _keep = [NSMutableArray array]; self.window.title = d.displayName;
+    for (NSString *name in [d valueForKey:@"controllerNibs"]) {
+        fTabViewItemInstance = nil; NSArray *top = nil; NSNib *nib = [[NSNib alloc] initWithNibNamed:name bundle:nil];
+        if (![nib instantiateWithOwner:self topLevelObjects:&top] || !fTabViewItemInstance) { NSLog(@"the %@ nib did not load", name); continue; }
+        if (![fTabViewItemInstance isKindOfClass:MXTabItemController.class]) { NSLog(@"%@: its controller is not written yet, left out", name); continue; }
+        MXTabItemController *c = fTabViewItemInstance; [_keep addObject:top]; [_keep addObject:c];
+        /* Laid out once at the original's size, enlarged, then frozen: changing tabs moves no control. */
+        NSView *v = [c valueForKey:@"rootView"]; NSSize ideal = c.idealSize; [v setFrameSize:NSMakeSize(ideal.width - 10, ideal.height - 6)]; MXZoomTree(v); c.device = d; ClipAll(v);
+        __weak typeof(self) me = self; __weak MXTabItemController *tab = c; c.sizeChanged = ^{ if (tab && tab == me.selected) [me fitWindow]; };
+        NSTabViewItem *i = [[NSTabViewItem alloc] initWithIdentifier:c]; i.label = c.labelString; i.view = v; [fTabView addTabViewItem:i];
+    }
+}
+/* The tab's own size plus 10 on each side and 43 above. The original counted a 22 point title bar as well; its height has changed since. */
+- (void)tabView:(NSTabView *)v didSelectTabViewItem:(NSTabViewItem *)i {
+    if (_selected == i.identifier) return;
+    if (_selected) self.nextResponder = _selected.nextResponder;
+    _selected = i.identifier; _selected.nextResponder = self.nextResponder; self.nextResponder = _selected; [self fitWindow];
+}
+- (MXTabItemController *)selected { return _selected; }
+- (void)fitWindow {
+    NSSize s = _selected.idealSize; NSRect old = self.window.frame, f = [self.window frameRectForContentRect:NSMakeRect(0, 0, MXZ(s.width - 10) + 2 * MXZ(5) + 2 * MXZ(10), MXZ(s.height - 6) + MXZ(13) + MXZ(33) + MXZ(13))];
+    /* The middle of the top edge stays in place. It is remembered until the user moves the window, or rounding would make it creep. */
+    if (!NSEqualRects(old, _placed)) _anchor = NSMakePoint(NSMidX(old), NSMaxY(old));
+    f.origin = NSMakePoint(round(_anchor.x - f.size.width / 2), _anchor.y - f.size.height);
+    NSRect screen = self.window.screen.visibleFrame;                 /* inside the screen if it fits; the title bar always in reach */
+    if (screen.size.height) { f.origin.x = MAX(MIN(f.origin.x, NSMaxX(screen) - f.size.width), NSMinX(screen)); f.origin.y = MIN(MAX(f.origin.y, NSMinY(screen)), NSMaxY(screen) - f.size.height); }
+    [self.window setFrame:f display:NO]; _placed = self.window.frame; [self layOut];
+}
+
+static NSString *const KnobKey[] = {@"1_2", @"3_4", @"5_6", @"7_8"}, *const KnobName[] = {@"1/2", @"3/4", @"5/6", @"7/8"};
+- (int)volumeKnobPorts { int m = 0; for (int i = 0; i < 4; i++) if ([[_device.persistent valueForKeyPath:[@"selection.generalSettings.masterVolumeKnobAnalogOut" stringByAppendingString:KnobKey[i]]] intValue]) m |= 1 << i; return m; }
+- (void)setVolumeKnobPorts:(int)m {
+    for (int i = 0, old = [self volumeKnobPorts]; i < 4; i++) if ((old ^ m) >> i & 1) [_device.persistent setValue:@(m >> i & 1) forKeyPath:[@"selection.generalSettings.masterVolumeKnobAnalogOut" stringByAppendingString:KnobKey[i]]];
+}
+- (IBAction)masterVolumeControlClicked:(NSButton *)b {               /* taking the knob off a pair sends it at full level: ask first */
+    int old = [self volumeKnobPorts], bit = 1 << b.tag, now = b.state == 1 ? old | bit : old & ~bit, off = old & ~now;
+    if (!off || [NSUserDefaults.standardUserDefaults boolForKey:@"doNotShowMasterVolumeWarningAgain"]) { [self setVolumeKnobPorts:now]; return; }
+    NSMutableArray *names = [NSMutableArray array]; for (int i = 0; i < 4; i++) if (off >> i & 1) [names addObject:KnobName[i]];
+    NSString *ports = [names componentsJoinedByString:@", "]; NSAlert *a = [NSAlert new]; a.alertStyle = NSAlertStyleWarning;
+    a.messageText = [NSString stringWithFormat:MXLocalized(@"MasterVolumeWarningTitle"), ports];
+    a.informativeText = [[MXLocalized(@"MasterVolumeWarningText") stringByReplacingOccurrencesOfString:@"%@" withString:@"\x01"] copy];
+    NSMutableArray *parts = [[a.informativeText componentsSeparatedByString:@"\x01"] mutableCopy]; NSMutableString *text = [parts.firstObject mutableCopy];
+    for (NSUInteger i = 1; i < parts.count; i++) { [text appendString:i + 1 == parts.count ? _device.displayName : ports]; [text appendString:parts[i]]; }
+    a.informativeText = text;
+    [a addButtonWithTitle:MXLocalized(@"MasterVolumeWarningCancel")]; [a addButtonWithTitle:MXLocalized(@"MasterVolumeWarningDisable")]; a.showsSuppressionButton = YES;
+    [a.suppressionButton bind:NSValueBinding toObject:NSUserDefaultsController.sharedUserDefaultsController withKeyPath:@"values.doNotShowMasterVolumeWarningAgain" options:nil];
+    [a beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) { if (r == NSAlertSecondButtonReturn) [self setVolumeKnobPorts:now]; }];
+}
+@end

@@ -1,0 +1,13 @@
+#!/bin/bash
+# Builds "build/panel/OA DICE MAFW.app": our code plus the nibs, images and device files from the owner's copy of the original. Never commit the result.
+# The firmware files (*.mpffw) stay out on purpose: this panel cannot write firmware.
+set -e; cd "$(dirname "$0")/../.."
+ORIGINAL=${1:-"originals/official-2.4.4/expanded/com.m-audio.profire.macos.installer_0.pkg/Payload/Applications/M-Audio ProFire.app"}
+APP="build/panel/OA DICE MAFW.app"; R="$APP/Contents/Resources"
+[ -d "$ORIGINAL/Contents/Resources" ] || { echo "original panel not found: $ORIGINAL"; exit 1; }
+rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$R"
+( cd "$ORIGINAL/Contents/Resources" && tar cf - --exclude '*.mpffw' --exclude 'FirmwareUpgrade.nib' --exclude 'DebugInspector.nib' . ) | tar xf - -C "$R"
+chmod -R u+w "$R"; cp src/panel/Info.plist "$APP/Contents/Info.plist"; cp src/panel/FAQ.html src/panel/Presets.plist "$R/"; mkdir "$R/Routing guides"; cp docs/routing/*.pdf "$R/Routing guides/"
+clang -fobjc-arc -O2 -Wall -Wno-deprecated-declarations -arch x86_64 -mmacosx-version-min=10.13 -framework Cocoa -framework IOKit \
+  src/panel/*.m src/agent/ProFire{Model,Settings}.m -o "$APP/Contents/MacOS/OA DICE MAFW"
+codesign -s - -f "$APP" 2>/dev/null; echo "$APP"

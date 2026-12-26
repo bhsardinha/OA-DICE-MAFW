@@ -1,0 +1,8 @@
+#!/bin/bash
+# First the trial: if the driver does not link on this macOS, stop before anything is removed. Then the old files go (ours and M-Audio's); settings stay.
+D=$(cd "$(dirname "$0")" && pwd)
+E=$("$D/choose-driver.sh") || { echo "OA DICE MAFW was not installed; nothing was changed." >&2; exit 1; }
+echo "the $E driver links on this Mac"
+"$D/uninstall.sh" --update || true
+LEFT=$("$D/uninstall.sh" --check) || { echo "An earlier ProFire install could not be removed: $LEFT" >&2; exit 1; }
+exit 0

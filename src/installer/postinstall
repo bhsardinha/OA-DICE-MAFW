@@ -1,0 +1,19 @@
+#!/bin/bash
+# The package has put the panel, the Agent, the MIDI driver and the uninstall script in place. The driver comes last, in the edition for this macOS.
+D=$(cd "$(dirname "$0")" && pwd); K=/Library/Extensions/M-AudioFireWireDICE.kext; JOB=/Library/LaunchAgents/com.m-audio.firewire2.user-agent.plist
+E=$("$D/choose-driver.sh") || exit 1
+/bin/rm -rf "$K"; /bin/cp -R "$D/drivers/$E/M-AudioFireWireDICE.kext" "$K" || exit 1
+/usr/sbin/chown -R root:wheel "$K" "$JOB" "/Library/Application Support/M-Audio/ProFire Agent.app" "/Library/Audio/MIDI Drivers/M-Audio FWMIDI DICE.plugin"
+if [ "$(/usr/bin/sw_vers -productVersion | /usr/bin/cut -d. -f1)" -ge 11 ]; then
+  /usr/bin/kmutil load -p "$K" > /tmp/oa-dice-kmutil.log 2>&1          # asks for the user's approval; "Code=27, not approved to load" is expected until then
+else
+  /usr/bin/touch /Library/Extensions; /usr/sbin/kextcache -system-caches > /dev/null 2>&1
+fi
+CU=$(/usr/bin/stat -f %u /dev/console 2>/dev/null)
+if [ -n "$CU" ] && [ "$CU" != 0 ]; then
+  /bin/launchctl bootstrap "gui/$CU" "$JOB" 2>/dev/null
+  /usr/bin/touch "/Applications/OA DICE MAFW.app"                      # Launchpad shows what LaunchServices knows
+  /usr/bin/sudo -u "#$CU" /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "/Applications/OA DICE MAFW.app" 2>/dev/null
+fi
+/usr/bin/killall MIDIServer 2>/dev/null
+exit 0

@@ -1,0 +1,10 @@
+# M-Audio's files and whatever is built from them: never in git
+/originals/
+*.kext/
+*.plugin/
+*.nib
+*.mpffw
+*.dmg
+*.pkg
+build/
+.DS_Store

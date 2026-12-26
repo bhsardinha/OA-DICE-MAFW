@@ -1,0 +1,150 @@
+/* The ProFire control panel, 64-bit. It edits the settings file; the Agent takes the changes from there to the interface. This program never touches it.
+   --background      no window until the menu bar icon is clicked (launch at login)
+   --settings FILE   edit this file instead of the connected interface's
+   --open-status-menu   as a right click on the icon does, for pictures
+   Checks, which leave the user's settings alone:
+   --check-updates   print what the update check finds
+   --test-mixer | --test-store | --test-presets | --test-status [ICONS.png]
+   --shots DIR       write a picture of each tab to DIR and quit; --live: from the screen; --meters: show example levels */
+#import "Window.h"
+#import "Links.h"
+#import "Updates.h"
+#import "Mixer.h"
+#import "Presets.h"
+#import "Status.h"
+#import "Store.h"
+#import "Units.h"
+#import "../agent/ProFireModel.h"
+#import "../agent/ProFireSettings.h"
+
+static NSString *Option(NSString *name) { NSArray *a = NSProcessInfo.processInfo.arguments; NSUInteger i = [a indexOfObject:name]; return i == NSNotFound || i + 1 >= a.count ? nil : a[i + 1]; }
+
+@interface MXPanelAppDelegate : NSObject <NSApplicationDelegate, MXStatusOwner> { IBOutlet MXPanelWindowController *fDeviceWindowInstance; } @end
+@implementation MXPanelAppDelegate { NSMutableArray *_keep; MXSettingsStore *_store; MXUnits *_units; MXStatusMenu *_status; MXPresetMenu *_barPresets, *_iconPresets; NSNumber *_guid; NSTimer *_meters; BOOL _fixedFile, _askedForUpdates; }
+- (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)a { return YES; }
+- (void)applicationDidFinishLaunching:(NSNotification *)n {          /* AppKit would swallow an exception here and leave an app without a window */
+    @try { [self start]; } @catch (NSException *e) { NSLog(@"%@\n%@", e, e.callStackSymbols); exit(1); }
+}
+- (void)start {
+    NSArray *args = NSProcessInfo.processInfo.arguments; NSString *file = Option(@"--settings"), *shots = Option(@"--shots"); _keep = [NSMutableArray array];
+    unsigned long long guid = 0; NSArray *parts = [file.lastPathComponent componentsSeparatedByString:@"."];   /* com.m-audio.profire2626.GUID.plist */
+    if (parts.count == 5) [[NSScanner scannerWithString:parts[3]] scanHexLongLong:&guid];
+    BOOL test = shots != nil; for (NSString *a in args) if ([a hasPrefix:@"--test-"]) test = YES;
+    if (file || test) {
+        _fixedFile = YES; [self openUnit:@{@"name": @"ProFire 2626", @"guid": @(guid)} file:file save:!test];
+        if ([args containsObject:@"--test-mixer"]) exit(MXTestMixer(fDeviceWindowInstance));
+        if ([args containsObject:@"--test-store"]) exit(MXTestStore(fDeviceWindowInstance));
+        if ([args containsObject:@"--test-presets"]) exit(MXTestPresets(fDeviceWindowInstance));
+        if ([args containsObject:@"--test-status"]) exit(MXTestStatus(fDeviceWindowInstance, Option(@"--test-status")));
+        if ([args containsObject:@"--meters"]) { NSMutableArray *dB = [NSMutableArray array]; for (int i = 0; i < 20; i++) [dB addObject:@(-60 + 60.0 * i / 19)]; [(id)fDeviceWindowInstance.tabView.tabViewItems.firstObject.identifier setPeaks:dB]; }
+        if (shots) { [self shoot:shots]; [NSApp terminate:nil]; return; }
+    }
+    __unsafe_unretained typeof(self) owner = self; MXPanelWindowController *(^window)(void) = ^{ return owner->fDeviceWindowInstance; };   /* the delegate lives as long as the program */
+    _barPresets = [[MXPresetMenu alloc] initWithWindow:window]; _iconPresets = [[MXPresetMenu alloc] initWithWindow:window];               /* a menu can hang in one place only */
+    [self installMenuBar]; _units = [MXUnits new]; __weak typeof(self) me = self; _units.changed = ^{ [me unitsChanged]; };
+    if (!_fixedFile) { [self unitsChanged]; if (!_guid) [self openUnit:MXLastKnownUnit() ?: @{@"name": @"ProFire 2626", @"guid": @0} file:nil save:YES]; }
+    _status = [MXStatusMenu new]; _status.owner = self; [self presentationChanged]; [MXPrefs updateLaunchAgentIfMoved];
+    PFObserve(PFStateChanged, self, @selector(stateChanged:)); PFObserve(PFSettingsChanged, self, @selector(stateChanged:)); [self showLock];
+    _meters = [NSTimer timerWithTimeInterval:1 / 15.0 repeats:YES block:^(NSTimer *t) { __strong typeof(self) s = me; if (s) MXUpdateMeters(s->fDeviceWindowInstance); }]; [NSRunLoop.mainRunLoop addTimer:_meters forMode:NSRunLoopCommonModes];
+    if (![args containsObject:@"--background"]) [self openPanelAtTab:nil];
+    if ([args containsObject:@"--open-status-menu"]) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self->_status open]; });
+}
+/* The settings of another interface get a window of their own; the old one is only put away: its nib objects still watch each other. */
+- (void)openUnit:(NSDictionary *)unit file:(NSString *)file save:(BOOL)save {
+    uint64_t guid = [unit[@"guid"] unsignedLongLongValue]; if (!file && guid) file = PFSettingsPath(unit[@"name"], guid);
+    MXDeviceModel *d = [[MXDeviceModel alloc] initWithName:unit[@"name"] GUID:guid settings:PFReadSettings(file)];
+    d.firmwareVersion = PFFirmwareText(PFKnownUnits()[[NSString stringWithFormat:@"%llX", guid]][@"firmware"], PF2626);   /* the Agent asks the unit; this only reads its note */
+    NSArray *top = nil; NSNib *nib = [[NSNib alloc] initWithNibNamed:@"DeviceWindow" bundle:nil]; BOOL visible = fDeviceWindowInstance.window.isVisible; [_store stop]; _store = nil; [fDeviceWindowInstance.window orderOut:nil];
+    if (!d || ![nib instantiateWithOwner:self topLevelObjects:&top]) { NSLog(@"cannot open the panel"); exit(1); }
+    [_keep addObjectsFromArray:@[top, fDeviceWindowInstance]]; NSWindow *w = fDeviceWindowInstance.window; w.releasedWhenClosed = NO; w.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    [fDeviceWindowInstance setDeviceModel:d]; _guid = @(guid); if (save && file) _store = [[MXSettingsStore alloc] initWithDevice:d path:file];
+    [self showLock]; if (visible) [fDeviceWindowInstance showWindow:self];
+}
+- (void)unitsChanged {                                                /* the first ProFire 2626; the 610 has other windows, not written yet */
+    if (!_fixedFile) for (NSDictionary *u in _units.all) if ([u[@"model"] intValue] == PF2626) { if (![u[@"guid"] isEqual:_guid]) [self openUnit:u file:nil save:YES]; break; }
+    [_status refresh];
+}
+- (void)stateChanged:(NSNotification *)n { [_status refresh]; [self showLock]; }
+- (void)showLock {                                                    /* as the original: its own clock is always locked */
+    MXDeviceModel *d = self.deviceModel; NSDictionary *s = self.connected ? PFState(_guid.unsignedLongLongValue) : nil;
+    d.syncLocked = !s || [[d.persistent valueForKeyPath:@"selection.generalSettings.syncSource"] intValue] == 12 || [s[@"locked"] boolValue];
+}
+
+- (NSMenu *)presetsMenu { return _iconPresets.menu; }
+- (MXDeviceModel *)deviceModel { return fDeviceWindowInstance.deviceModel; }
+- (BOOL)connected { for (NSDictionary *u in _units.all) if ([u[@"guid"] isEqual:_guid]) return YES; return NO; }
+- (void)openPanelAtTab:(NSString *)label {
+    [_store readFile]; for (NSTabViewItem *i in fDeviceWindowInstance.tabView.tabViewItems) if ([i.label isEqual:label]) [fDeviceWindowInstance.tabView selectTabViewItem:i];
+    [fDeviceWindowInstance.window deminiaturize:nil]; [fDeviceWindowInstance showWindow:self]; [NSApp activateIgnoringOtherApps:YES];
+    if (!_askedForUpdates) { _askedForUpdates = YES; MXCheckForUpdatesDaily(^(NSString *v) { MXShowNewerVersion(v); }); }
+}
+- (void)presentationChanged {
+    _status.installed = MXPrefs.showInMenuBar; NSApplicationActivationPolicy p = MXPrefs.showInDock ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyAccessory;
+    if (NSApp.activationPolicy == p) return;
+    BOOL visible = fDeviceWindowInstance.window.isVisible; [NSApp setActivationPolicy:p];
+    if (visible) dispatch_async(dispatch_get_main_queue(), ^{ [NSApp activateIgnoringOtherApps:YES]; [self->fDeviceWindowInstance.window makeKeyAndOrderFront:nil]; });    /* leaving the Dock hides the windows */
+}
+- (void)showTab:(NSMenuItem *)i { [self openPanelAtTab:i.title]; }
+/* The least a Mac application needs. */
+/* While a name is being typed, undo belongs to the text. */
+- (NSUndoManager *)typing { NSResponder *r = NSApp.keyWindow.firstResponder; return [r isKindOfClass:NSTextView.class] && [(NSTextView *)r isEditable] ? r.undoManager ?: [NSUndoManager new] : nil; }
+- (void)undoChange:(id)x { NSUndoManager *t = self.typing; if (!t) [_store undo]; else if (t.canUndo) [t undo]; }
+- (void)redoChange:(id)x { NSUndoManager *t = self.typing; if (!t) [_store redo]; else if (t.canRedo) [t redo]; }
+- (BOOL)validateMenuItem:(NSMenuItem *)i {
+    BOOL undo = i.action == @selector(undoChange:); if (!undo && i.action != @selector(redoChange:)) return YES;
+    NSUndoManager *t = self.typing; NSString *n = undo ? _store.undoName : _store.redoName, *verb = undo ? @"Undo" : @"Redo";
+    i.title = t || !n ? verb : [NSString stringWithFormat:@"%@ %@", verb, n]; return t ? (undo ? t.canUndo : t.canRedo) : n != nil;
+}
+- (void)installMenuBar {
+    NSMenu *bar = [NSMenu new]; NSMenu *(^menu)(NSString *) = ^(NSString *t) { NSMenu *m = [[NSMenu alloc] initWithTitle:t]; [bar addItemWithTitle:t action:NULL keyEquivalent:@""].submenu = m; return m; };
+    NSMenu *m = menu(@"OA DICE MAFW"); [m addItemWithTitle:@"Hide OA DICE MAFW" action:@selector(hide:) keyEquivalent:@"h"]; [m addItem:NSMenuItem.separatorItem]; [m addItemWithTitle:@"Quit OA DICE MAFW" action:@selector(terminate:) keyEquivalent:@"q"];
+    m = menu(@"Edit"); [m addItemWithTitle:@"Undo" action:@selector(undoChange:) keyEquivalent:@"z"].target = self; [m addItemWithTitle:@"Redo" action:@selector(redoChange:) keyEquivalent:@"Z"].target = self; [m addItem:NSMenuItem.separatorItem]; [m addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"]; [m addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"]; [m addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"]; [m addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+    [bar addItemWithTitle:@"Presets" action:NULL keyEquivalent:@""].submenu = _barPresets.menu;
+    m = menu(@"Window"); int n = 1; for (NSString *t in @[@"Mixer", @"Router", @"Settings", @"About"]) [m addItemWithTitle:t action:@selector(showTab:) keyEquivalent:@(n++).stringValue].target = self;
+    [m addItem:NSMenuItem.separatorItem]; [m addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"]; [m addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"]; NSApp.mainMenu = bar;
+}
+/* Every control's place in its tab, to compare with the nib after the window has been shown and resized. */
+static void Collect(NSView *v, NSString *path, NSMutableDictionary *into) {
+    int n = 0; for (NSView *s in v.subviews) { NSString *p = [path stringByAppendingFormat:@"/%d:%@", n++, s.className]; into[p] = NSStringFromRect(s.frame); if (![s isKindOfClass:NSControl.class] && ![s isKindOfClass:NSScrollView.class]) Collect(s, p, into); }
+}
+- (void)checkLive:(NSString *)dir {
+    MXTabView *t = fDeviceWindowInstance.tabView; NSMutableDictionary *first = [NSMutableDictionary dictionary]; [fDeviceWindowInstance showWindow:self];
+    for (NSTabViewItem *i in t.tabViewItems) { NSMutableDictionary *m = [NSMutableDictionary dictionary]; Collect(i.view, @"", m); first[i.label] = m; NSLog(@"%@ at start: %@", i.label, NSStringFromRect(i.view.frame)); }
+    for (int round = 0; round < 2; round++) for (NSTabViewItem *i in t.tabViewItems) {
+        [t selectTabViewItem:i]; [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.4]];
+        NSMutableDictionary *m = [NSMutableDictionary dictionary]; Collect(i.view, @"", m); int moved = 0;
+        for (NSString *k in m) if (![m[k] isEqual:first[i.label][k]]) { if (moved++ < 4) NSLog(@"  moved %@ %@ -> %@", k, first[i.label][k], m[k]); }
+        NSLog(@"round %d %@: view %@ in tab view %@ in window %@, backing %g, %d of %d moved", round, i.label, NSStringFromRect(i.view.frame), NSStringFromSize(t.frame.size), NSStringFromSize(t.window.contentView.frame.size), t.window.backingScaleFactor, moved, (int)m.count);
+        [[NSTask launchedTaskWithLaunchPath:@"/usr/sbin/screencapture" arguments:@[@"-x", @"-o", [NSString stringWithFormat:@"-l%ld", (long)t.window.windowNumber], [dir stringByAppendingFormat:@"/live-%@.png", i.label]]] waitUntilExit];
+    }
+    NSLog(@"screen %@", NSScreen.mainScreen.deviceDescription);
+}
+- (void)shoot:(NSString *)dir {
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--live"]) { [self checkLive:dir]; return; }
+    MXTabView *t = fDeviceWindowInstance.tabView; NSView *v = fDeviceWindowInstance.window.contentView;
+    for (NSTabViewItem *i in t.tabViewItems) {
+        [t selectTabViewItem:i]; [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.4]]; [v layoutSubtreeIfNeeded];
+        NSBitmapImageRep *b = [v bitmapImageRepForCachingDisplayInRect:v.bounds]; [v cacheDisplayInRect:v.bounds toBitmapImageRep:b];
+        [[b representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[dir stringByAppendingFormat:@"/%@.png", i.label] atomically:YES];
+        printf("%s %g x %g\n", i.label.UTF8String, v.bounds.size.width, v.bounds.size.height);
+    }
+}
+/* With the icon the panel goes on without a window, as the BeBoB one. */
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)a { return !MXPrefs.showInMenuBar; }
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)a hasVisibleWindows:(BOOL)visible { if (!visible) [self openPanelAtTab:nil]; return YES; }
+- (void)applicationWillTerminate:(NSNotification *)n { [_store stop]; }
+@end
+
+static int CheckUpdates(void) {
+    struct { NSString *a, *b; BOOL newer; } t[] = {{@"v0.10.0", @"0.9.2", YES}, {@"0.1.0", @"0.1.0", NO}, {@"0.1", @"0.1.0", NO}, {@"v0.1.1", @"0.1.0", YES}, {@"0.0.9", @"0.1.0", NO}, {@"1.0-beta", @"0.9", YES}, {@"junk", @"0.1.0", NO}};
+    int bad = 0; for (int i = 0; i < 7; i++) if (MXVersionIsNewer(t[i].a, t[i].b) != t[i].newer) { printf("WRONG: %s against %s\n", t[i].a.UTF8String, t[i].b.UTF8String); bad = 1; }
+    __block BOOL done = NO; MXFindUpdate(^(MXUpdateResult r, NSString *v, NSURL *page) {
+        printf("comparisons %s; have %s; %s %s %s\n", bad ? "WRONG" : "ok", MXOurVersion().UTF8String, (const char *[]){"no release", "no answer", "up to date", "newer"}[r], v.UTF8String ?: "", page.absoluteString.UTF8String ?: ""); done = YES; });
+    while (!done) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    return bad;
+}
+int main(void) {
+    @autoreleasepool { if ([NSProcessInfo.processInfo.arguments containsObject:@"--check-updates"]) return CheckUpdates(); }
+    @autoreleasepool { static MXPanelAppDelegate *d; d = [MXPanelAppDelegate new]; NSApplication *a = NSApplication.sharedApplication; a.delegate = d; [a run]; }
+    return 0;
+}
