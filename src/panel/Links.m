@@ -5,7 +5,7 @@
 static NSString *const FAQ = @"openaudio:faq", *const Updates = @"openaudio:updates";
 static __weak NSTextField *UpdateWords;
 
-static NSString *Repo(NSString *path) { return MXRepository ? [NSString stringWithFormat:@"https://github.com/%@%@", MXRepository, path] : MXPageURL; }
+static NSString *Repo(NSString *path) { return [NSString stringWithFormat:@"https://github.com/%@%@", MXRepository, path]; }
 /* the original's address -> button, words, target */
 static NSArray<NSString *> *Row(NSString *original) {
     return @{@"http://www.m-audio.com/manuals": @[@"manuals", @"read the documentation", Repo(@"/tree/main/docs")],

@@ -121,6 +121,7 @@ static NSString *StepName(NSDictionary *step) {
 #pragma mark Test
 
 int MXTestStore(id controller) {
+    PFUseOwnPeaks();
     MXPanelWindowController *w = controller; MXDeviceModel *d = w.deviceModel; __block int n = 0, bad = 0;
     void (^is)(const char *, BOOL) = ^(const char *what, BOOL ok) { n++; if (!ok) { bad++; printf("WRONG %s\n", what); } };
     void (^wait)(double) = ^(double s) { [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:s]]; };
@@ -150,7 +151,7 @@ int MXTestStore(id controller) {
     NSTabViewItem *settings = w.tabView.tabViewItems[2]; [w.tabView selectTabViewItem:settings]; NSTextField *(^notLocked)(void) = ^NSTextField *{ NSMutableArray *v = [NSMutableArray arrayWithObject:settings.view]; for (NSUInteger i = 0; i < v.count; i++) { NSDictionary *b = [v[i] infoForBinding:NSHiddenBinding]; if ([b[NSObservedKeyPathKey] hasSuffix:@"syncLocked"]) return v[i]; [v addObjectsFromArray:[v[i] subviews]]; } return nil; };
     is("no lock warning", notLocked() && notLocked().hidden); d.syncLocked = NO; is("a lock warning", !notLocked().hidden); d.syncLocked = YES; is("gone again", notLocked().hidden); [w.tabView selectTabViewItemAtIndex:0];
     uint16_t peak[PFMeters]; for (int i = 0; i < PFMeters; i++) peak[i] = 4095; [w.window orderFrontRegardless]; wait(0.2);
-    for (int i = 0; i < 20; i++) { PFPublishPeaks([[d valueForKey:@"GUID"] unsignedLongLongValue], peak); MXUpdateMeters(w); }      /* again and again: a running Agent writes a real unit's levels to the same memory */
+    PFPublishPeaks([[d valueForKey:@"GUID"] unsignedLongLongValue], peak); MXUpdateMeters(w);
     is("the Agent's levels reach the meters", [[[(id)mixer testPart:@"fPeakMeterView1" strip:0] valueForKey:@"_lit"] intValue] == 22); [w.tabView selectTabViewItem:w.tabView.tabViewItems[1]];
 
     /* Undo and redo. */

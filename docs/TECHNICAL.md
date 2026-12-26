@@ -66,7 +66,7 @@ pkgutil --expand-full PACKAGE_FROM_THE_DISK_IMAGE originals/official-2.4.4/expan
 
 What comes out contains M-Audio's material, so it is not covered by this project's license.
 
-`tools/` holds what was used to study the interface: `eapread` prints its router, mixer and clock and only reads, `ratechange` repeats a sample rate change, `makepresets.py` writes the presets and their routing guides.
+`tools/` holds what was used to study the interface: `eapread` prints its router, mixer and clock and only reads, `ratechange` repeats a sample rate change, `makepresets.py` writes the presets and their routing guides, `screenshots.sh` takes the pictures of the panel.
 
 ## References
 

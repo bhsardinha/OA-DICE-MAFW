@@ -4,6 +4,8 @@
 
 Eight preamps, 26 channels in, 26 out, and a mixer inside the box: the ProFire 2626 is still a serious interface. Its Mac software stopped in 2014. This project picks it up from there: M-Audio's own driver, corrected, with the control panel and the background agent rebuilt in 64 bits.
 
+<p align="center"><img src="docs/images/panel-mixer.png" width="820" alt="The control panel: mixer of the ProFire 2626"></p>
+
 <p align="center"><b>⬇ Download: coming soon</b> · free, for Intel Macs</p>
 
 ## Where it comes from
@@ -61,6 +63,18 @@ To remove everything, run the Uninstall app from the disk image.
 
 **You need** an Intel Mac with macOS 10.13 to 15, and FireWire or Apple's Thunderbolt-to-FireWire adapter.
 
+## Screenshots
+
+<table>
+<tr>
+<td align="center"><img src="docs/images/panel-router.png" width="400" alt="Router tab"><br><sub>Router: a source for every pair of outputs</sub></td>
+<td align="center"><img src="docs/images/panel-settings.png" width="400" alt="Settings tab"><br><sub>Settings: clock, volume knob, standalone mode</sub></td>
+</tr>
+<tr>
+<td align="center" colspan="2"><img src="docs/images/panel-about.png" width="400" alt="About tab"><br><sub>About</sub></td>
+</tr>
+</table>
+
 ## More
 
 - **[Technical guide](docs/TECHNICAL.md):** each part in detail, building from source
@@ -71,4 +85,4 @@ To remove everything, run the Uninstall app from the disk image.
 
 ## License and ownership
 
-Our own work is free for personal and non-profit use, under [PolyForm Noncommercial 1.0.0](LICENSE), without warranty. An independent project for owners of the ProFire 2626, not affiliated with or endorsed by M-Audio, inMusic, Avid or Apple. The original M-Audio software, firmware and images belong to M-Audio / inMusic Brands and their licensors, and **none of their files are in this repository**; see [`NOTICE.md`](NOTICE.md). Part of the [OpenAudio project](https://bhsardinha.github.io/openaudio/).
+Our own work is free for personal and non-profit use, under [PolyForm Noncommercial 1.0.0](LICENSE), without warranty. An independent project for owners of the ProFire 2626, not affiliated with or endorsed by M-Audio, inMusic, Avid or Apple. The original M-Audio software, firmware and images belong to M-Audio / inMusic Brands and their licensors, and **none of their files are in this repository**; the pictures of the panel show their artwork. See [`NOTICE.md`](NOTICE.md). Part of the [OpenAudio project](https://bhsardinha.github.io/openaudio/).

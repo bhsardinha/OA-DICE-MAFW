@@ -36,7 +36,7 @@ static NSString *Option(NSString *name) { NSArray *a = NSProcessInfo.processInfo
         if ([args containsObject:@"--test-store"]) exit(MXTestStore(fDeviceWindowInstance));
         if ([args containsObject:@"--test-presets"]) exit(MXTestPresets(fDeviceWindowInstance));
         if ([args containsObject:@"--test-status"]) exit(MXTestStatus(fDeviceWindowInstance, Option(@"--test-status")));
-        if ([args containsObject:@"--meters"]) { NSMutableArray *dB = [NSMutableArray array]; for (int i = 0; i < 20; i++) [dB addObject:@(-60 + 60.0 * i / 19)]; [(id)fDeviceWindowInstance.tabView.tabViewItems.firstObject.identifier setPeaks:dB]; }
+        if ([args containsObject:@"--meters"]) { NSArray *dB = @[@-9, @-14, @-18, @-7, @-12, @-21, @-16, @-11, @-19, @-24, @-13, @-15, @-28, @-26, @-20, @-20, @-6, @-5, @-4, @-5]; [(id)fDeviceWindowInstance.tabView.tabViewItems.firstObject.identifier setPeaks:dB]; }
         if (shots) { [self shoot:shots]; [NSApp terminate:nil]; return; }
     }
     __unsafe_unretained typeof(self) owner = self; MXPanelWindowController *(^window)(void) = ^{ return owner->fDeviceWindowInstance; };   /* the delegate lives as long as the program */
@@ -124,7 +124,7 @@ static void Collect(NSView *v, NSString *path, NSMutableDictionary *into) {
     MXTabView *t = fDeviceWindowInstance.tabView; NSView *v = fDeviceWindowInstance.window.contentView;
     for (NSTabViewItem *i in t.tabViewItems) {
         [t selectTabViewItem:i]; [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.4]]; [v layoutSubtreeIfNeeded];
-        NSBitmapImageRep *b = [v bitmapImageRepForCachingDisplayInRect:v.bounds]; [v cacheDisplayInRect:v.bounds toBitmapImageRep:b];
+        NSSize z = v.bounds.size; NSBitmapImageRep *b = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:2 * z.width pixelsHigh:2 * z.height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0]; b.size = z; [v cacheDisplayInRect:v.bounds toBitmapImageRep:b];
         [[b representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[dir stringByAppendingFormat:@"/%@.png", i.label] atomically:YES];
         printf("%s %g x %g\n", i.label.UTF8String, v.bounds.size.width, v.bounds.size.height);
     }

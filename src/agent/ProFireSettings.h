@@ -19,6 +19,7 @@ void PFObserve(NSString *name, id observer, SEL selector);
 extern NSString *const PFMetersWanted;                                  /* distributed notification; object: the GUID in hexadecimal */
 void PFTell(NSString *notification, NSString *object);
 void PFPublishPeaks(uint64_t guid, const uint16_t peak[20]);
+void PFUseOwnPeaks(void);                                             /* for tests: memory that no running Agent writes to; call it first */
 BOOL PFReadPeaks(uint64_t guid, uint16_t peak[20]);                     /* NO: none from this unit in the last half second */
 
 /* A fader on the move: the mixer's coefficients go straight to the Agent, which listens as long as the unit is there. The file follows when the hand rests. */

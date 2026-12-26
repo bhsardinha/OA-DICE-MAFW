@@ -17,8 +17,11 @@ static void tell(NSString *name, NSString *object) {
 void PFTell(NSString *name, NSString *object) { tell(name, object); }
 
 typedef struct { uint64_t guid, time; uint16_t peak[20]; } Peaks;       /* a reading caught half written shows one wrong meter for 1/15 s */
+static BOOL ownPeaks;
+void PFUseOwnPeaks(void) { ownPeaks = YES; }
 static volatile Peaks *shared(void) {
     static Peaks *p; if (p) return p;
+    if (ownPeaks) return p = calloc(1, sizeof *p);
     char name[32]; snprintf(name, sizeof name, "/oadice.meters.%u", getuid()); int f = shm_open(name, O_RDWR | O_CREAT, 0600); if (f < 0) return NULL;
     struct stat s; if (!fstat(f, &s) && s.st_size < (off_t)sizeof *p) ftruncate(f, sizeof *p);
     void *m = mmap(NULL, sizeof *p, PROT_READ | PROT_WRITE, MAP_SHARED, f, 0); close(f); return m == MAP_FAILED ? NULL : (p = m);

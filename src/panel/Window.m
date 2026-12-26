@@ -150,6 +150,19 @@ enum { ClockSPDIF = 0, ClockADATA = 5, ClockADATB = 6, ClockWord = 7, ClockInter
 }
 @end
 
+/* M-Audio's banner with our line in its empty band, between the words and the picture of the unit (108 to 140 of its 255 points). Their file stays as it is. */
+static NSImage *Banner(NSImage *original) {
+    if (!original) return nil;
+    NSSize s = original.size; CGFloat k = s.width / 660;
+    return [NSImage imageWithSize:s flipped:NO drawingHandler:^BOOL(NSRect r) {
+        [original drawInRect:r fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+        NSFont *f = [NSFont fontWithName:@"Avenir-Light" size:15 * k] ?: [NSFont systemFontOfSize:15 * k weight:NSFontWeightLight]; NSMutableParagraphStyle *middle = [NSMutableParagraphStyle new]; middle.alignment = NSTextAlignmentCenter;
+        CGFloat base = s.height - 122 * k - f.capHeight / 2;         /* the capitals stand in the middle of the band; 331 is the middle of the original's words */
+        [@"\u2013  OpenAudio Project MOD  \u2013" drawWithRect:NSMakeRect((331 - 300) * k, base, 600 * k, 0) options:0 attributes:@{NSFontAttributeName: f, NSForegroundColorAttributeName: NSColor.whiteColor, NSKernAttributeName: @(2.4 * k), NSParagraphStyleAttributeName: middle}];
+        return YES;
+    }];
+}
+
 @interface MXAboutController : MXTabItemController @end
 @implementation MXAboutController { IBOutlet NSImageView *fAboutImageView; IBOutlet MXKeyValueTextView *fSupportTextView; IBOutlet NSTextView *fCopyRightTextView; }
 - (NSString *)labelString { return @"About"; }
@@ -162,7 +175,7 @@ enum { FooterExtra = 28 };                                           /* room for
 }
 - (void)setDevice:(MXDeviceModel *)d {
     [super setDevice:d]; MXReplaceLinks(fRootView);
-    fAboutImageView.imageAlignment = NSImageAlignTopLeft; fAboutImageView.imageScaling = NSImageScaleNone; fAboutImageView.image = MXThemeImage([d valueForKey:@"aboutGraphicName"]);
+    fAboutImageView.imageAlignment = NSImageAlignTopLeft; fAboutImageView.imageScaling = NSImageScaleNone; fAboutImageView.image = Banner(MXThemeImage([d valueForKey:@"aboutGraphicName"]));
     fCopyRightTextView.string = [[d valueForKey:@"aboutCopyRightString"] ?: @"" stringByAppendingFormat:
         @"\n64-bit panel, Agent and driver changes: OpenAudio DICE MAFW %@, © 2026 Bernardo Sardinha.\nIndependent and non-commercial. Not made, endorsed or supported by M-Audio or inMusic.", MXOurVersion()];
     NSDictionary *os = [NSDictionary dictionaryWithContentsOfFile:@"/System/Library/CoreServices/SystemVersion.plist"]; NSString *unknown = MXLocalized(@"<unknown>");

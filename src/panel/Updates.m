@@ -18,7 +18,7 @@ BOOL MXVersionIsNewer(NSString *a, NSString *b) {
 static NSString *Repository(void) { return [NSUserDefaults.standardUserDefaults stringForKey:@"UpdateRepository"] ?: MXRepository; }
 
 void MXFindUpdate(void (^done)(MXUpdateResult, NSString *, NSURL *)) {
-    NSString *repo = Repository(); if (!repo) { done(MXUpdateNotPublished, nil, nil); return; }
+    NSString *repo = Repository();
     NSURL *u = [NSURL URLWithString:[NSString stringWithFormat:@"https://api.github.com/repos/%@/releases/latest", repo]];
     NSMutableURLRequest *q = [NSMutableURLRequest requestWithURL:u cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10];
     [q setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"]; [q setValue:@"OpenAudio-DICE-MAFW" forHTTPHeaderField:@"User-Agent"];
@@ -52,7 +52,7 @@ void MXCheckForUpdates(void) {
     });
 }
 void MXCheckForUpdatesDaily(void (^newer)(NSString *)) {
-    NSUserDefaults *u = NSUserDefaults.standardUserDefaults; NSDate *last = [u objectForKey:@"LastUpdateCheck"]; if (!Repository()) return;
+    NSUserDefaults *u = NSUserDefaults.standardUserDefaults; NSDate *last = [u objectForKey:@"LastUpdateCheck"];
     if ([last isKindOfClass:NSDate.class] && fabs(last.timeIntervalSinceNow) < 86400) { NSString *v = [u stringForKey:@"NewerVersion"]; if (v && MXVersionIsNewer(v, MXOurVersion())) newer(v); return; }
     MXFindUpdate(^(MXUpdateResult r, NSString *v, NSURL *page) {
         if (r == MXUpdateFailed) return;

@@ -8,7 +8,7 @@ OpenAudio DICE MAFW is an independent, non-commercial project. Its only purpose 
 
 The original ProFire software (driver, ProFire Agent, control panel, MIDI plug-in, installer), its window files and images, the interfaces' firmware and the manuals are the property of M-Audio / inMusic Brands, Inc. and their licensors. This project claims no rights in any of it.
 
-**None of those files are in this repository.** The scripts here work on the copy of each owner: one corrects the driver, another takes the panel's window files and images from it. What they produce contains M-Audio's material and must not be shared under this project's license.
+**None of those files are in this repository.** The pictures of the control panel in `docs/images` show M-Audio's artwork, to document the program. The scripts here work on the copy of each owner: one corrects the driver, another takes the panel's window files and images from it. What they produce contains M-Audio's material and must not be shared under this project's license.
 
 Notes on how the original works, with short extracts of what was read in it, are in `docs/`. They exist so that the interfaces stay usable.
 
