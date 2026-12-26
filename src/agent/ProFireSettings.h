@@ -14,11 +14,13 @@ NSDictionary *PFDifference(NSDictionary *old, NSDictionary *now);
 BOOL PFChangeSettings(NSString *path, NSDictionary *changes, NSError **error);
 void PFObserve(NSString *name, id observer, SEL selector);
 
-/* Live meters. The panel asks again every second while they are on screen; the Agent reads the unit 15 times a second, as the original panel does, and
-   stops when nobody has asked for a while. The levels go through shared memory, so nothing is written to disk. */
+/* Live meters. The panel asks again every second while they are on screen; the Agent reads the unit 60 times a second (the
+   original: 15) and stops when nobody has asked for a while. The levels go through shared memory, so nothing is written to disk. Each reading is announced,
+   and the panel draws it then: there is one clock, the Agent's. */
 extern NSString *const PFMetersWanted;                                  /* distributed notification; object: the GUID in hexadecimal */
 void PFTell(NSString *notification, NSString *object);
 void PFPublishPeaks(uint64_t guid, const uint16_t peak[20]);
+void PFOnPeaks(void (^news)(void));                                    /* called on the main queue after each reading */
 void PFUseOwnPeaks(void);                                             /* for tests: memory that no running Agent writes to; call it first */
 BOOL PFReadPeaks(uint64_t guid, uint16_t peak[20]);                     /* NO: none from this unit in the last half second */
 

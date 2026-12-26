@@ -19,3 +19,4 @@
 - (void)observeSettings:(NSArray<NSString *> *)keys context:(NSString *)context;
 - (void)refresh:(NSArray<NSString *> *)keys;                         /* tell the bindings these changed */
 @end
+void MXPrepareNoDeviceWindow(NSWindow *w);                            /* the original's, in the panel's size and colour; call it once */

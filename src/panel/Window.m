@@ -199,6 +199,18 @@ enum { FooterExtra = 28 };                                           /* room for
 /* The nibs rely on views clipping what sticks out (RouterView has a leftover title outside its box). Since the macOS 14 SDK that is off by default. */
 static void ClipAll(NSView *v) { v.clipsToBounds = YES; for (NSView *s in v.subviews) ClipAll(s); }
 
+void MXPrepareNoDeviceWindow(NSWindow *w) {
+    w.restorable = NO; w.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua]; w.backgroundColor = NSColor.elementGroupBoxBackgroundThemeColor;
+    NSView *v = w.contentView; NSSize z = v.frame.size; v.autoresizesSubviews = NO; [w setContentSize:NSMakeSize(MXZ(z.width), MXZ(z.height))]; [v setFrameSize:z]; MXZoomTree(v);
+    for (NSScrollView *s in v.subviews) if ([s isKindOfClass:NSScrollView.class]) {      /* the text breaks into more lines than it did: room for all of it */
+        NSTextView *t = s.documentView; [t.layoutManager ensureLayoutForTextContainer:t.textContainer];
+        CGFloat more = ceil([t.layoutManager usedRectForTextContainer:t.textContainer].size.height + 2 * t.textContainerInset.height - s.contentSize.height); if (more <= 0) continue;
+        [w setContentSize:NSMakeSize(v.frame.size.width, v.frame.size.height + more)]; [s setFrameSize:NSMakeSize(s.frame.size.width, s.frame.size.height + more)]; [t setFrameSize:s.contentSize];
+        for (NSView *o in v.subviews) if ([o isKindOfClass:NSImageView.class]) [o setFrameOrigin:NSMakePoint(o.frame.origin.x, o.frame.origin.y + more)];
+    }
+    [w center];
+}
+
 @implementation MXPanelWindowController {
     IBOutlet NSWindow *fPanelWindow; IBOutlet MXTabView *fTabView; IBOutlet MXTabItemController *fTabViewItemInstance;
     MXDeviceModel *_device; NSMutableArray *_keep; MXTabItemController *_selected; BOOL _awake; NSPoint _anchor; NSRect _placed;

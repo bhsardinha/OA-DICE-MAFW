@@ -130,7 +130,7 @@ static FWAddress at(uint32_t low) { FWAddress a; memset(&a, 0, sizeof a); a.addr
     IOReturn r = [self write:t count:want->count + 1 to:[self section:SecNewRouting]]; if (r) return r;
     if ((r = [self write:c count:1 to:[self section:SecCommand]])) return r;
     for (int i = 0; i < 100; i++) {                                     /* a second at most; soon at first, as a mute must not wait */
-        usleep(i < 10 ? 2000 : 11000);
+        usleep(i < 10 ? 1000 : 11000);
         if ((r = [self read:[self section:SecCommand] to:c count:2])) return r;
         if (!(c[0] & 0x80000000)) return c[1] ? kIOReturnDeviceError : kIOReturnSuccess;
     }
@@ -138,18 +138,18 @@ static FWAddress at(uint32_t low) { FWAddress a; memset(&a, 0, sizeof a); a.addr
 }
 /* In steps, from what the unit has now, so that a change makes no click. No step is larger than the original's 0x400 (-[MXDICEFireWireDevice mixerTimer]),
    but it took one every 10 ms and wrote the whole table: silence to 0 dB in 160 ms and more, which was heard as a fade. Here a step takes about 1 ms, only the
-   blocks with a change are written, and the curve starts and ends gently. */
+   part of each block with a change is written, as a transfer's time grows with its size, and the curve starts and ends gently. */
 - (IOReturn)loadMixer:(const uint32_t *)want changed:(BOOL *)changed {
     uint32_t where = [self section:SecMixer] + 4, from[PFMixerSize], q[PFMixerSize]; BOOL whole = NO; IOReturn r; *changed = NO;
     if (!_mixKnown) { if ((r = [self read:where to:_mix count:PFMixerSize])) return r; for (int i = 0; i < PFMixerSize; i++) if (_mix[i] > 0x4000) { _mix[i] = 0; whole = YES; } }
-    _mixKnown = NO; int most = 0; BOOL block[3] = {whole, whole, whole};   /* known again when all of it has been written */
-    for (int i = 0; i < PFMixerSize; i++) { int d = abs((int)want[i] - (int)_mix[i]); if (d) block[i / 128] = YES; most = MAX(most, d); }
+    _mixKnown = NO; int most = 0, lo[3], hi[3]; for (int b = 0; b < 3; b++) { lo[b] = whole ? 0 : 128; hi[b] = whole ? MIN(128, PFMixerSize - b * 128) : 0; }   /* known again when all of it has been written */
+    for (int i = 0; i < PFMixerSize; i++) { int d = abs((int)want[i] - (int)_mix[i]); if (d) { lo[i / 128] = MIN(lo[i / 128], i % 128); hi[i / 128] = MAX(hi[i / 128], i % 128 + 1); } most = MAX(most, d); }
     int steps = MAX(1, (most * 3 / 2 + 0x3ff) / 0x400); memcpy(from, _mix, sizeof from);
     if (most || whole) *changed = YES; else steps = 0;
     for (int s = 1; s <= steps; s++) {
         uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); double x = (double)s / steps, y = x * x * (3 - 2 * x);
         for (int i = 0; i < PFMixerSize; i++) q[i] = s == steps ? want[i] : (uint32_t)lround(from[i] + ((double)want[i] - from[i]) * y);
-        for (int b = 0; b < 3; b++) if (block[b] && (r = [self write:q + b * 128 count:MIN(128, PFMixerSize - b * 128) to:where + b * 512])) return r;
+        for (int b = 0; b < 3; b++) if (hi[b] > lo[b] && (r = [self write:q + b * 128 + lo[b] count:hi[b] - lo[b] to:where + (b * 128 + lo[b]) * 4])) return r;
         uint64_t took = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start; if (s < steps && took < 1000000) usleep((useconds_t)((1000000 - took) / 1000));
     }
     memcpy(_mix, want, sizeof _mix); _mixKnown = YES; return kIOReturnSuccess;
@@ -256,7 +256,11 @@ static FWAddress at(uint32_t low) { FWAddress a; memset(&a, 0, sizeof a); a.addr
 
 - (BOOL)readPeaks:(uint16_t *)peak {
     if (_gone || !_loaded || !_layoutKnown) return NO;
-    return ![self with:^IOReturn { uint32_t p[PFMaxRoutes]; IOReturn e = [self read:[self section:SecPeak] to:p count:PFMaxRoutes]; if (!e) PFFindPeaks(p, PFMakeRouting(self->_settings, self->_model, bandRate[self->_band]).count, peak); return e; }];
+    /* Only the part of the table that holds the meters: a reading's time grows with its size (tools/peakrate.c). */
+    const PFRouting *t = &_sent[_band]; uint32_t lo = PFMaxRoutes, hi = 0; uint16_t one[PFMeters];
+    for (uint32_t i = 0; i < t->count; i++) { uint32_t e = t->route[i] | 1 << 16; PFFindPeaks(&e, 1, one); for (int k = 0; k < PFMeters; k++) if (one[k]) { lo = MIN(lo, i); hi = i + 1; } }
+    if (hi <= lo) return NO;
+    return ![self with:^IOReturn { uint32_t p[PFMaxRoutes]; IOReturn e = [self read:[self section:SecPeak] + lo * 4 to:p count:hi - lo]; if (!e) PFFindPeaks(p, hi - lo, peak); return e; }];
 }
 
 - (BOOL)reportDifferences {

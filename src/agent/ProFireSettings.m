@@ -1,6 +1,7 @@
 #import "ProFireSettings.h"
 #import "ProFireModel.h"
 #include <fcntl.h>
+#include <notify.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 
@@ -16,7 +17,7 @@ static void tell(NSString *name, NSString *object) {
 }
 void PFTell(NSString *name, NSString *object) { tell(name, object); }
 
-typedef struct { uint64_t guid, time; uint16_t peak[20]; } Peaks;       /* a reading caught half written shows one wrong meter for 1/15 s */
+typedef struct { uint64_t guid, time; uint16_t peak[20]; } Peaks;       /* a reading caught half written shows one wrong meter until the next */
 static BOOL ownPeaks;
 void PFUseOwnPeaks(void) { ownPeaks = YES; }
 static volatile Peaks *shared(void) {
@@ -26,11 +27,13 @@ static volatile Peaks *shared(void) {
     struct stat s; if (!fstat(f, &s) && s.st_size < (off_t)sizeof *p) ftruncate(f, sizeof *p);
     void *m = mmap(NULL, sizeof *p, PROT_READ | PROT_WRITE, MAP_SHARED, f, 0); close(f); return m == MAP_FAILED ? NULL : (p = m);
 }
+static const char *peaksNews(void) { static char n[48]; if (!*n) snprintf(n, sizeof n, "com.openaudio.dice.peaks.%u", getuid()); return n; }
 void PFPublishPeaks(uint64_t guid, const uint16_t peak[20]) {
     volatile Peaks *p = shared(); if (!p) return;
     for (int i = 0; i < 20; i++) p->peak[i] = peak[i];
-    p->guid = guid; p->time = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    p->guid = guid; p->time = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); if (!ownPeaks) notify_post(peaksNews());
 }
+void PFOnPeaks(void (^news)(void)) { static int token; notify_register_dispatch(peaksNews(), &token, dispatch_get_main_queue(), ^(int t) { (void)t; news(); }); }
 BOOL PFReadPeaks(uint64_t guid, uint16_t peak[20]) {
     volatile Peaks *p = shared(); if (!p || p->guid != guid || clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - p->time > 500000000) return NO;
     for (int i = 0; i < 20; i++) peak[i] = p->peak[i];

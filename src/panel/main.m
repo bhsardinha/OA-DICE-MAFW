@@ -1,11 +1,11 @@
 /* The ProFire control panel, 64-bit. It edits the settings file; the Agent takes the changes from there to the interface. This program never touches it.
    --background      no window until the menu bar icon is clicked (launch at login)
-   --settings FILE   edit this file instead of the connected interface's
    --tab NAME        open at this tab
    --choose-size N   as Window > Panel Size does (100 to 200), to try it
    --open-status-menu   as a right click on the icon does, for pictures
-   Checks, which leave the user's settings alone:
    --check-updates   print what the update check finds
+   Without an interface it shows only the original's "no device" window. Checks without one exist only in the build of `build.sh --tests`:
+   --settings FILE   edit this file instead of a connected interface's
    --test-mixer | --test-store | --test-presets | --test-status [ICONS.png]
    --shots DIR       write a picture of each tab to DIR and quit; --live: from the screen; --meters: show example levels */
 #import "Window.h"
@@ -21,14 +21,16 @@
 
 static NSString *Option(NSString *name) { NSArray *a = NSProcessInfo.processInfo.arguments; NSUInteger i = [a indexOfObject:name]; return i == NSNotFound || i + 1 >= a.count ? nil : a[i + 1]; }
 
-@interface MXPanelAppDelegate : NSObject <NSApplicationDelegate, MXStatusOwner> { IBOutlet MXPanelWindowController *fDeviceWindowInstance; } @end
+@interface MXPanelAppDelegate : NSObject <NSApplicationDelegate, MXStatusOwner> { IBOutlet MXPanelWindowController *fDeviceWindowInstance; IBOutlet NSWindow *fNoDeviceWindow; } @end
 @implementation MXPanelAppDelegate { NSMutableArray *_keep; MXSettingsStore *_store; MXUnits *_units; MXStatusMenu *_status; MXPresetMenu *_barPresets, *_iconPresets; NSNumber *_guid; NSTimer *_meters; BOOL _fixedFile, _askedForUpdates; }
 - (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)a { return YES; }
 - (void)applicationDidFinishLaunching:(NSNotification *)n {          /* AppKit would swallow an exception here and leave an app without a window */
     @try { [self start]; } @catch (NSException *e) { NSLog(@"%@\n%@", e, e.callStackSymbols); exit(1); }
 }
 - (void)start {
-    NSArray *args = NSProcessInfo.processInfo.arguments; NSString *file = Option(@"--settings"), *shots = Option(@"--shots"); _keep = [NSMutableArray array];
+    NSArray *args = NSProcessInfo.processInfo.arguments; _keep = [NSMutableArray array];
+#ifdef MX_TESTS
+    NSString *file = Option(@"--settings"), *shots = Option(@"--shots");
     unsigned long long guid = 0; NSArray *parts = [file.lastPathComponent componentsSeparatedByString:@"."];   /* com.m-audio.profire2626.GUID.plist */
     if (parts.count == 5) [[NSScanner scannerWithString:parts[3]] scanHexLongLong:&guid];
     BOOL test = shots != nil; for (NSString *a in args) if ([a hasPrefix:@"--test-"]) test = YES;
@@ -41,13 +43,15 @@ static NSString *Option(NSString *name) { NSArray *a = NSProcessInfo.processInfo
         if ([args containsObject:@"--meters"]) { NSArray *dB = @[@-9, @-14, @-18, @-7, @-12, @-21, @-16, @-11, @-19, @-24, @-13, @-15, @-28, @-26, @-20, @-20, @-6, @-5, @-4, @-5]; [(id)fDeviceWindowInstance.tabView.tabViewItems.firstObject.identifier setPeaks:dB]; }
         if (shots) { [self shoot:shots]; [NSApp terminate:nil]; return; }
     }
-    __unsafe_unretained typeof(self) owner = self; MXPanelWindowController *(^window)(void) = ^{ return owner->fDeviceWindowInstance; };   /* the delegate lives as long as the program */
+#endif
+    __unsafe_unretained typeof(self) owner = self; MXPanelWindowController *(^window)(void) = ^MXPanelWindowController *{ return owner.deviceModel ? owner->fDeviceWindowInstance : nil; };   /* the delegate lives as long as the program */
     _barPresets = [[MXPresetMenu alloc] initWithWindow:window]; _iconPresets = [[MXPresetMenu alloc] initWithWindow:window];               /* a menu can hang in one place only */
     [self installMenuBar]; _units = [MXUnits new]; __weak typeof(self) me = self; _units.changed = ^{ [me unitsChanged]; };
-    if (!_fixedFile) { [self unitsChanged]; if (!_guid) [self openUnit:MXLastKnownUnit() ?: @{@"name": @"ProFire 2626", @"guid": @0} file:nil save:YES]; }
+    [self unitsChanged];
     _status = [MXStatusMenu new]; _status.owner = self; [self presentationChanged]; [MXPrefs updateLaunchAgentIfMoved];
     PFObserve(PFStateChanged, self, @selector(stateChanged:)); PFObserve(PFSettingsChanged, self, @selector(stateChanged:)); [self showLock];
-    _meters = [NSTimer timerWithTimeInterval:1 / 15.0 repeats:YES block:^(NSTimer *t) { __strong typeof(self) s = me; if (s) MXUpdateMeters(s->fDeviceWindowInstance); }]; [NSRunLoop.mainRunLoop addTimer:_meters forMode:NSRunLoopCommonModes];
+    void (^levels)(void) = ^{ __strong typeof(self) s = me; if (s.deviceModel) MXUpdateMeters(s->fDeviceWindowInstance); }; PFOnPeaks(levels);
+    _meters = [NSTimer timerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *t) { levels(); }]; _meters.tolerance = 0.05; [NSRunLoop.mainRunLoop addTimer:_meters forMode:NSRunLoopCommonModes];
     if (![args containsObject:@"--background"]) [self openPanelAtTab:Option(@"--tab")];
     if (Option(@"--tab")) [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidFinishRestoringWindowsNotification object:nil queue:nil usingBlock:^(NSNotification *n) { [owner openPanelAtTab:Option(@"--tab")]; }];   /* macOS brings back the tab of the last time */
     if (Option(@"--choose-size")) { NSMenuItem *i = [NSMenuItem new]; i.tag = Option(@"--choose-size").intValue; [self performSelector:@selector(chooseSize:) withObject:i afterDelay:1]; }
@@ -65,8 +69,25 @@ static NSString *Option(NSString *name) { NSArray *a = NSProcessInfo.processInfo
     [self showLock]; if (visible) [fDeviceWindowInstance showWindow:self];
 }
 - (void)unitsChanged {                                                /* the first ProFire 2626; the 610 has other windows, not written yet */
-    if (!_fixedFile) for (NSDictionary *u in _units.all) if ([u[@"model"] intValue] == PF2626) { if (![u[@"guid"] isEqual:_guid]) [self openUnit:u file:nil save:YES]; break; }
-    [_status refresh];
+    if (!self.deviceModel) for (NSDictionary *u in _units.all) if ([u[@"model"] intValue] == PF2626) { if (![u[@"guid"] isEqual:_guid]) [self openUnit:u file:nil save:YES]; break; }
+    [self showLock]; [self swapWindows]; [_status refresh];
+}
+/* As the original: no interface, no panel, but its window that says so. One takes the other's place only if that is on screen; nothing pops up by itself.
+   The panel of an interface that is gone is kept out of sight, for when it comes back. */
+static BOOL IsUp(NSWindow *w) { return w.isVisible || w.isMiniaturized; }
+- (NSWindow *)rightWindow {
+    if (self.deviceModel) return fDeviceWindowInstance.window;
+    if (!fNoDeviceWindow) {
+        NSArray *top = nil; if (![[[NSNib alloc] initWithNibNamed:@"NoDevicesWindow" bundle:nil] instantiateWithOwner:self topLevelObjects:&top] || !fNoDeviceWindow) { NSLog(@"cannot open the no device window"); return nil; }
+        [_keep addObject:top]; NSWindow *w = fNoDeviceWindow; w.releasedWhenClosed = NO; MXPrepareNoDeviceWindow(w);
+    }
+    return fNoDeviceWindow;
+}
+- (void)swapWindows {
+    BOOL here = self.deviceModel != nil; NSWindow *wrong = here ? fNoDeviceWindow : fDeviceWindowInstance.window; if (!IsUp(wrong)) return;
+    if (wrong.attachedSheet) [wrong endSheet:wrong.attachedSheet returnCode:NSModalResponseCancel];
+    [self.rightWindow orderFront:nil]; [wrong orderOut:nil];             /* in this order: without a window the program may end */
+    if (NSApp.isActive) [self.rightWindow makeKeyWindow];
 }
 - (void)stateChanged:(NSNotification *)n { [_status refresh]; [self showLock]; }
 - (void)showLock {                                                    /* as the original: its own clock is always locked */
@@ -75,9 +96,11 @@ static NSString *Option(NSString *name) { NSArray *a = NSProcessInfo.processInfo
 }
 
 - (NSMenu *)presetsMenu { return _iconPresets.menu; }
-- (MXDeviceModel *)deviceModel { return fDeviceWindowInstance.deviceModel; }
+- (MXDeviceModel *)deviceModel { return _fixedFile || self.connected ? fDeviceWindowInstance.deviceModel : nil; }      /* nil: no interface */
+- (MXSettingsStore *)store { return self.deviceModel ? _store : nil; }
 - (BOOL)connected { for (NSDictionary *u in _units.all) if ([u[@"guid"] isEqual:_guid]) return YES; return NO; }
 - (void)openPanelAtTab:(NSString *)label {
+    if (!self.deviceModel) { [self.rightWindow makeKeyAndOrderFront:nil]; [NSApp activateIgnoringOtherApps:YES]; return; }
     [_store readFile]; for (NSTabViewItem *i in fDeviceWindowInstance.tabView.tabViewItems) if ([i.label isEqual:label]) [fDeviceWindowInstance.tabView selectTabViewItem:i];
     [fDeviceWindowInstance.window deminiaturize:nil]; [fDeviceWindowInstance showWindow:self]; [NSApp activateIgnoringOtherApps:YES];
     if (!_askedForUpdates) { _askedForUpdates = YES; MXCheckForUpdatesDaily(^(NSString *v) { MXShowNewerVersion(v); }); }
@@ -85,25 +108,28 @@ static NSString *Option(NSString *name) { NSArray *a = NSProcessInfo.processInfo
 - (void)presentationChanged {
     _status.installed = MXPrefs.showInMenuBar; NSApplicationActivationPolicy p = MXPrefs.showInDock ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyAccessory;
     if (NSApp.activationPolicy == p) return;
-    BOOL visible = fDeviceWindowInstance.window.isVisible; [NSApp setActivationPolicy:p];
-    if (visible) dispatch_async(dispatch_get_main_queue(), ^{ [NSApp activateIgnoringOtherApps:YES]; [self->fDeviceWindowInstance.window makeKeyAndOrderFront:nil]; });    /* leaving the Dock hides the windows */
+    BOOL visible = fDeviceWindowInstance.window.isVisible || fNoDeviceWindow.isVisible; [NSApp setActivationPolicy:p];
+    if (visible) dispatch_async(dispatch_get_main_queue(), ^{ [NSApp activateIgnoringOtherApps:YES]; [self.rightWindow makeKeyAndOrderFront:nil]; });    /* leaving the Dock hides the windows */
 }
 - (void)showTab:(NSMenuItem *)i { [self openPanelAtTab:i.title]; }
 /* The least a Mac application needs. */
 /* While a name is being typed, undo belongs to the text. */
 - (NSUndoManager *)typing { NSResponder *r = NSApp.keyWindow.firstResponder; return [r isKindOfClass:NSTextView.class] && [(NSTextView *)r isEditable] ? r.undoManager ?: [NSUndoManager new] : nil; }
-- (void)undoChange:(id)x { NSUndoManager *t = self.typing; if (!t) [_store undo]; else if (t.canUndo) [t undo]; }
-- (void)redoChange:(id)x { NSUndoManager *t = self.typing; if (!t) [_store redo]; else if (t.canRedo) [t redo]; }
+- (void)undoChange:(id)x { NSUndoManager *t = self.typing; if (!t) [self.store undo]; else if (t.canUndo) [t undo]; }
+- (void)redoChange:(id)x { NSUndoManager *t = self.typing; if (!t) [self.store redo]; else if (t.canRedo) [t redo]; }
 - (BOOL)validateMenuItem:(NSMenuItem *)i {
     BOOL undo = i.action == @selector(undoChange:); if (!undo && i.action != @selector(redoChange:)) return YES;
-    NSUndoManager *t = self.typing; NSString *n = undo ? _store.undoName : _store.redoName, *verb = undo ? @"Undo" : @"Redo";
+    NSUndoManager *t = self.typing; NSString *n = undo ? self.store.undoName : self.store.redoName, *verb = undo ? @"Undo" : @"Redo";
     i.title = t || !n ? verb : [NSString stringWithFormat:@"%@ %@", verb, n]; return t ? (undo ? t.canUndo : t.canRedo) : n != nil;
 }
 /* The size is worked out once, when the panel starts. So a new size means a new start, at the same tab; this one goes only when the other is there. */
 - (void)chooseSize:(NSMenuItem *)i {
     NSUserDefaults *u = NSUserDefaults.standardUserDefaults; id old = [u objectForKey:@"PanelZoom"]; if (i.tag < 100 || i.tag > 200 || i.tag == lround(MXZoom() * 100)) return;
     [fDeviceWindowInstance.window makeFirstResponder:nil]; [_store flush]; [u setDouble:i.tag / 100.0 forKey:@"PanelZoom"]; [u synchronize];
-    NSMutableArray *args = [@[@"--tab", fDeviceWindowInstance.tabView.selectedTabViewItem.label] mutableCopy]; if (Option(@"--settings")) [args addObjectsFromArray:@[@"--settings", Option(@"--settings")]];
+    NSMutableArray *args = [@[@"--tab", fDeviceWindowInstance.tabView.selectedTabViewItem.label ?: @"Mixer"] mutableCopy];
+#ifdef MX_TESTS
+    if (Option(@"--settings")) [args addObjectsFromArray:@[@"--settings", Option(@"--settings")]];
+#endif
     NSError *e; if ([NSWorkspace.sharedWorkspace launchApplicationAtURL:NSBundle.mainBundle.bundleURL options:NSWorkspaceLaunchNewInstance configuration:@{NSWorkspaceLaunchConfigurationArguments: args} error:&e]) { [NSApp terminate:nil]; return; }
     if (old) [u setObject:old forKey:@"PanelZoom"]; else [u removeObjectForKey:@"PanelZoom"];
     NSAlert *a = [NSAlert new]; a.messageText = @"The panel could not be opened in the new size."; a.informativeText = e.localizedDescription ?: @""; [a runModal];
@@ -121,6 +147,7 @@ static NSString *Option(NSString *name) { NSArray *a = NSProcessInfo.processInfo
     }
     [m addItem:NSMenuItem.separatorItem]; [m addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"]; [m addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"]; NSApp.mainMenu = bar;
 }
+#ifdef MX_TESTS
 /* Every control's place in its tab, to compare with the nib after the window has been shown and resized. */
 static void Collect(NSView *v, NSString *path, NSMutableDictionary *into) {
     int n = 0; for (NSView *s in v.subviews) { NSString *p = [path stringByAppendingFormat:@"/%d:%@", n++, s.className]; into[p] = NSStringFromRect(s.frame); if (![s isKindOfClass:NSControl.class] && ![s isKindOfClass:NSScrollView.class]) Collect(s, p, into); }
@@ -147,6 +174,7 @@ static void Collect(NSView *v, NSString *path, NSMutableDictionary *into) {
         printf("%s %g x %g\n", i.label.UTF8String, v.bounds.size.width, v.bounds.size.height);
     }
 }
+#endif
 /* With the icon the panel goes on without a window, as the BeBoB one. */
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)a { return !MXPrefs.showInMenuBar; }
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)a hasVisibleWindows:(BOOL)visible { if (!visible) [self openPanelAtTab:nil]; return YES; }

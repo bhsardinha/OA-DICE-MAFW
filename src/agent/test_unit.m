@@ -14,7 +14,7 @@ enum { Command = 0x40, Mixer = 0x80, Peak = 0x400, NewRouting = 0x600, Current =
 - (IOReturn)write:(const uint32_t *)q count:(uint32_t)n to:(uint32_t)where;
 @end
 
-@interface FakeUnit : ProFireUnit { @public uint32_t low[Quads], ext[Quads]; UInt32 generation; int routers, streams, mixerWrites, stray, dead, busy; BOOL open; uint32_t biggestStep; } @end
+@interface FakeUnit : ProFireUnit { @public uint32_t low[Quads], ext[Quads]; UInt32 generation; int routers, streams, mixerWrites, mixerQuads, stray, dead, busy; BOOL open; uint32_t biggestStep; } @end
 @implementation FakeUnit
 - (instancetype)init {
     if (!(self = [super initWithoutDriver:PF2626 guid:0xd6c0404fffffULL])) return nil;
@@ -33,7 +33,7 @@ enum { Command = 0x40, Mixer = 0x80, Peak = 0x400, NewRouting = 0x600, Current =
     uint32_t *m = [self at:a count:n]; if (!m) return kIOReturnBadArgument;
     uint32_t i = (uint32_t)(m - ext); BOOL allowed = m >= ext && m < ext + Quads && ((i == Command && n == 1) || (i >= Mixer && i + n <= Mixer + 1 + PFMixerSize) || (i >= NewRouting && i + n <= NewRouting + 0x100) || (i >= Standalone && i + n <= Application + 4));
     if (!allowed) { stray++; return kIOReturnNotPermitted; }           /* the firmware loader is among what is refused */
-    if (i >= Mixer && i < Peak) { mixerWrites++; for (uint32_t k = 0; k < n; k++) if (m[k] <= 0x4000 && abs((int)q[k] - (int)m[k]) > (int)biggestStep) biggestStep = abs((int)q[k] - (int)m[k]); }
+    if (i >= Mixer && i < Peak) { mixerWrites++; mixerQuads += n; for (uint32_t k = 0; k < n; k++) if (m[k] <= 0x4000 && abs((int)q[k] - (int)m[k]) > (int)biggestStep) biggestStep = abs((int)q[k] - (int)m[k]); }
     memcpy(m, q, n * 4);
     if (i == Command) {                                                 /* 0x80000000 | rate ranges | 1: anything else would be a wrong command */
         if ((*q & 0xffff) != 1 || !(*q & 0x70000)) stray++;
@@ -69,11 +69,11 @@ int main(int argc, char **argv) { @autoreleasepool {
     [u changeSettings:t]; [u check]; PFMakeMixer(t, PF2626, 44100, mix); CHECK(u->routers == 6 && u->mixerWrites > m && u->biggestStep <= 0x400 && !memcmp(mix, u->ext + Mixer + 1, sizeof mix));     /* a fader leaves the router alone */
 
     for (int i = 0; i < 72; i++) if ((u->ext[Peak + i] & 0xff) == 0x23) u->ext[Peak + i] |= 0x800 << 16;
-    uint16_t pk[PFMeters]; CHECK([u readPeaks:pk] && pk[3] == 0x800 && pk[2] == 0); [u check]; CHECK(u->routers == 6);                        /* a level is no difference */
+    uint16_t pk[PFMeters]; CHECK([u readPeaks:pk] && pk[3] == 0x800 && pk[2] == 0); for (int k = 0; k < PFMeters; k++) { for (int i = 0; i < 72; i++) u->ext[Peak + i] &= 0xffff; for (int i = 0; i < 72; i++) { uint32_t d = u->ext[Peak + i] & 0xff; if (d == (uint32_t)(k < PFMixerInputs ? 0x20 + k : 0xf0 + k - PFMixerInputs)) u->ext[Peak + i] |= 0x700 << 16; } CHECK([u readPeaks:pk] && pk[k] == 0x700); } [u check]; CHECK(u->routers == 6);                        /* a level is no difference */
 
     uint32_t quiet[PFMixerSize] = {0}; u->biggestStep = 0; m = u->mixerWrites; NSTimeInterval at = NSProcessInfo.processInfo.systemUptime; [u setMixer:quiet]; at = NSProcessInfo.processInfo.systemUptime - at;
     CHECK(!memcmp(quiet, u->ext + Mixer + 1, sizeof quiet) && u->biggestStep <= 0x400 && u->routers == 6 && at < 0.1); m = u->mixerWrites; [u setMixer:quiet]; CHECK(u->mixerWrites == m);      /* a mute: short, no large step, nothing twice */
-    quiet[0] = 0x100; [u setMixer:quiet]; CHECK(u->mixerWrites == m + 1 && u->ext[Mixer + 1] == 0x100);       /* a small move of one channel: one write */
+    u->mixerQuads = 0; quiet[0] = 0x100; [u setMixer:quiet]; CHECK(u->mixerWrites == m + 1 && u->ext[Mixer + 1] == 0x100 && u->mixerQuads == 1);       /* a small move of one channel: one write */
     [u changeSettings:PFMergeSettings(t, @{@"masterMixPair": @{@"levelL": @-1}})]; [u check]; [u changeSettings:t]; [u check]; CHECK(!memcmp(mix, u->ext + Mixer + 1, sizeof mix));                    /* the settings have the last word */
 
     [u changeSettings:with(t, @{PFMuteKey: @1})]; [u check]; for (uint32_t d = 0x50; d < 0x58; d++) CHECK([u sourceOf:d] == 0xff);

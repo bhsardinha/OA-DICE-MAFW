@@ -35,7 +35,7 @@ static NSString *StepName(NSDictionary *step) {
 }
 
 @interface NSObject (MixerForTests) - (id)testPart:(NSString *)outlet strip:(NSUInteger)i; @end
-@implementation MXSettingsStore { MXDeviceModel *_device; NSDictionary *_known; NSMutableArray *_observed; NSTimer *_live, *_calm, *_send; BOOL _direct; NSMutableArray<NSDictionary *> *_undo, *_redo, *_back; BOOL _taking, _complained; NSString *_stamp; }
+@implementation MXSettingsStore { MXDeviceModel *_device; NSDictionary *_known; NSMutableArray *_observed; NSTimer *_live, *_calm, *_send; NSTimeInterval _sentAt; BOOL _direct; NSMutableArray<NSDictionary *> *_undo, *_redo, *_back; BOOL _taking, _complained; NSString *_stamp; }
 /* _known: the settings as the file has them, as far as this panel knows. */
 - (instancetype)initWithDevice:(MXDeviceModel *)d path:(NSString *)path {
     if (!(self = [super init])) return nil;
@@ -50,20 +50,20 @@ static NSString *StepName(NSDictionary *step) {
         else { [x addObserver:self forKeyPath:k options:0 context:&Changed]; [_observed addObject:@[x, k]]; }
     }
 }
-/* Mixer values go straight to the Agent while the mouse is still down, 60 times a second at most, and to the file when it rests for 0.3 s; without an Agent that
+/* Mixer values go straight to the Agent while the mouse is still down: the first one at once, then 60 times a second at most, and to the file when it rests for 0.3 s; without an Agent that
    listens, to the file ten times a second. The rest goes to the file at once, but waits until it is up: a channel block on its way to another place
    passes others, and each of those orders would be loaded into the unit. */
 - (void)observeValueForKeyPath:(NSString *)k ofObject:(id)o change:(NSDictionary *)c context:(void *)x {
     if (x != &Changed || _taking) return;
     BOOL general = o == [_device.persistent.content valueForKey:@"generalSettings"];
-    if (!general && !_send) { _send = [NSTimer timerWithTimeInterval:1 / 60.0 target:self selector:@selector(sendMixer:) userInfo:nil repeats:NO]; [NSRunLoop.mainRunLoop addTimer:_send forMode:NSRunLoopCommonModes]; }
+    if (!general && !_send) { _send = [NSTimer timerWithTimeInterval:MAX(0, _sentAt + 1 / 60.0 - NSProcessInfo.processInfo.systemUptime) target:self selector:@selector(sendMixer:) userInfo:nil repeats:NO]; [NSRunLoop.mainRunLoop addTimer:_send forMode:NSRunLoopCommonModes]; }
     if (!general && _direct && _live) { _live.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.3]; return; }
     if (general ? _calm != nil : _live != nil) return;
-    NSTimer *t = [NSTimer timerWithTimeInterval:general ? 0.02 : _direct ? 0.3 : 0.1 target:self selector:@selector(save:) userInfo:nil repeats:NO];
+    NSTimer *t = [NSTimer timerWithTimeInterval:general ? 0 : _direct ? 0.3 : 0.1 target:self selector:@selector(save:) userInfo:nil repeats:NO];
     [NSRunLoop.mainRunLoop addTimer:t forMode:general ? NSDefaultRunLoopMode : NSRunLoopCommonModes]; if (general) _calm = t; else _live = t;
 }
 - (void)sendMixer:(NSTimer *)t {
-    [_send invalidate]; _send = nil; uint32_t q[PFMixerSize]; NSDictionary *s = _device.persistent.content; PFMakeMixer(s, PF2626, [s[@"generalSettings"][@"sampleRate"] intValue], q);
+    [_send invalidate]; _send = nil; _sentAt = NSProcessInfo.processInfo.systemUptime; uint32_t q[PFMixerSize]; NSDictionary *s = _device.persistent.content; PFMakeMixer(s, PF2626, [s[@"generalSettings"][@"sampleRate"] intValue], q);
     _direct = PFSendMixer([[_device valueForKey:@"GUID"] unsignedLongLongValue], q);
 }
 - (void)save:(NSTimer *)t {

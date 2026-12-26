@@ -8,7 +8,7 @@
 - (void)clearPeakHold;
 @end
 
-/* Called 15 times a second: takes the levels from the Agent while the Mixer tab is on screen, and asks for them. */
+/* Called after each of the Agent's readings, and by a slow timer: while the Mixer tab is on screen it shows the levels, and asks for more once a second. */
 void MXUpdateMeters(id windowController);
 int MXTestMixer(id windowController);                                /* checks values, link, solo, rows and menus without a unit; 0 = all as expected */
 

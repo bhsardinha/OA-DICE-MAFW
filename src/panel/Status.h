@@ -7,7 +7,7 @@
 @end
 
 @protocol MXStatusOwner <NSObject>
-@property (nonatomic, readonly) MXDeviceModel *deviceModel;          /* nil: nothing to show yet */
+@property (nonatomic, readonly) MXDeviceModel *deviceModel;          /* nil: no interface */
 @property (nonatomic, readonly) BOOL connected;
 @property (nonatomic, readonly) NSMenu *presetsMenu;
 - (void)openPanelAtTab:(NSString *)label;                            /* nil: the tab it had */

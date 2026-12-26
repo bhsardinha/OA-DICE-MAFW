@@ -5,4 +5,5 @@
 <key>ProgramArguments</key><array><string>/Library/Application Support/M-Audio/ProFire Agent.app/Contents/MacOS/ProFire Agent</string></array>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><true/>
+<key>ProcessType</key><string>Interactive</string>
 </dict></plist>

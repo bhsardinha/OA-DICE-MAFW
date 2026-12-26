@@ -26,12 +26,4 @@ static void Event(void *me, io_iterator_t it) { Drain(it); MXUnits *u = (__bridg
 }
 @end
 
-NSDictionary *MXLastKnownUnit(void) {
-    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Preferences"], *best = nil; NSDate *when = nil; NSFileManager *m = NSFileManager.defaultManager;
-    for (NSString *f in [m contentsOfDirectoryAtPath:dir error:NULL]) if ([f hasPrefix:@"com.m-audio.profire2626."] && [f hasSuffix:@".plist"]) {
-        NSDate *d = [m attributesOfItemAtPath:[dir stringByAppendingPathComponent:f] error:NULL].fileModificationDate; if (!when || [d compare:when] == NSOrderedDescending) { when = d; best = f; }
-    }
-    unsigned long long guid = 0; NSArray *parts = [best componentsSeparatedByString:@"."]; if (parts.count != 5 || ![[NSScanner scannerWithString:parts[3]] scanHexLongLong:&guid]) return nil;
-    return @{@"model": @(PF2626), @"guid": @(guid), @"name": @"ProFire 2626"};
-}
 BOOL MXAgentIsRunning(void) { return [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.m-audio.firewire2.user-agent"].count > 0; }

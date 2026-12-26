@@ -56,8 +56,9 @@ static NSColor *Ink(int style) { return style & MXStyleDisabled ? NSColor.inertT
         a[NSFontAttributeName] = [NSFontManager.sharedFontManager convertFont:f toHaveTrait:NSBoldFontMask];
         a[NSForegroundColorAttributeName] = [NSColor whiteColorWithIntensity:0xf0];
         if (!(style & MXStylePressed)) {
-            NSShadow *s = [NSShadow new]; s.shadowBlurRadius = 2; s.shadowOffset = NSMakeSize(1, 1);
-            s.shadowColor = style & MXStyleDisabled ? NSColor.whiteColor : NSColor.cyanColor; a[NSShadowAttributeName] = s;
+            /* An even halo. The original's, 2 points of blur moved by 1, 1, looks like a smeared second print on a Retina screen (Bernardo, 2026-12-26). */
+            NSShadow *s = [NSShadow new]; s.shadowBlurRadius = MXZ(5); s.shadowOffset = NSZeroSize;
+            s.shadowColor = [style & MXStyleDisabled ? NSColor.whiteColor : NSColor.cyanColor colorWithAlphaComponent:0.9]; a[NSShadowAttributeName] = s;
         }
     } else {
         int i = style & MXStylePressed ? 0xf0 : 0xb4; if (style & MXStyleDisabled) i += 0xd8;

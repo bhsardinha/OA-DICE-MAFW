@@ -24,7 +24,7 @@ A small 64-bit program without a window. It replaces M-Audio's 32-bit one and fo
 - **Sends only what changed.** Moving a fader writes the mixer and nothing else.
 - **Keeps sample rate, clock source and optical port mode in step** with Audio MIDI Setup and your DAW.
 - **Names the channels** ("Input ADAT Port A 1").
-- **Reads the meters** for the panel, 15 times a second, only while the Mixer tab is on screen.
+- **Reads the meters** for the panel, 60 times a second, only while the Mixer tab is on screen.
 - **Cannot write firmware.** It asks for the version number; there is no code for more.
 
 ## Control panel

@@ -87,7 +87,7 @@ static NSString *noteFirmware(ProFireUnit *u) {
 @interface Agent : NSObject <NSApplicationDelegate> @end
 @implementation Agent {
     NSMutableDictionary<NSNumber *, Follower *> *_units; NSTimer *_timer; IONotificationPortRef _port; io_iterator_t _found, _lost; dispatch_source_t _term; BOOL _quiet;
-    NSTimer *_meters; NSString *_metersFor; NSTimeInterval _metersUntil, _readingTime; int _readings;
+    NSTimer *_meters; NSString *_metersFor; NSTimeInterval _metersUntil, _metersFrom, _readingTime; int _readings; id<NSObject> _awake;
 }
 static void found(void *me, io_iterator_t it) { [(__bridge Agent *)me found:it]; }
 static void lost(void *me, io_iterator_t it) { [(__bridge Agent *)me lost:it]; }
@@ -104,17 +104,20 @@ static NSNumber *idOf(io_service_t s) { uint64_t i = 0; IORegistryEntryGetRegist
     for (io_service_t s; (s = IOIteratorNext(it)); IOObjectRelease(s)) { ProFireUnit *u = _units[idOf(s)].unit; if (u) { NSLog(@"%@ disconnected", u.name); PFNoteState(u.guid, NO, NO); } [_units removeObjectForKey:idOf(s)]; }
 }
 - (void)settingsChanged:(NSNotification *)n { if (!_quiet) for (Follower *f in _units.allValues) if ([n.object isEqual:settingsPath(f.unit)]) [f fileChanged]; }
-/* The panel shows the mixer: read its meters until it has not asked for 3 s. */
+/* The panel shows the mixer: read its meters until it has not asked for 3 s. The unit keeps the highest peak since the last reading, so the first one is
+   from before and is not shown. */
 - (void)metersWanted:(NSNotification *)n {
     if (_quiet) return;
     _metersUntil = NSProcessInfo.processInfo.systemUptime + 3; _metersFor = n.object; if (_meters) return;
-    _readings = 0; _readingTime = 0; _meters = [NSTimer scheduledTimerWithTimeInterval:1 / 15.0 target:self selector:@selector(readMeters) userInfo:nil repeats:YES];
+    _readings = 0; _readingTime = 0; _metersFrom = NSProcessInfo.processInfo.systemUptime;
+    _awake = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical reason:@"live meters"];      /* or macOS may stretch a background program's timers */
+    _meters = [NSTimer scheduledTimerWithTimeInterval:1 / 60.0 target:self selector:@selector(readMeters) userInfo:nil repeats:YES];
 }
 - (void)readMeters {
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime; uint16_t peak[PFMeters];
-    if (_quiet || now > _metersUntil) { [_meters invalidate]; _meters = nil; if (_readings) NSLog(@"meters: %d readings, %.1f ms each", _readings, 1000 * _readingTime / _readings); return; }
+    if (_quiet || now > _metersUntil) { [_meters invalidate]; _meters = nil; if (_awake) [NSProcessInfo.processInfo endActivity:_awake]; _awake = nil; if (_readings) NSLog(@"meters: %d readings, %.0f a second, %.1f ms each", _readings, _readings / (now - _metersFrom), 1000 * _readingTime / _readings); return; }
     for (Follower *f in _units.allValues) if ([_metersFor isEqual:[NSString stringWithFormat:@"%llX", f.unit.guid]] && [f.unit readPeaks:peak]) {
-        PFPublishPeaks(f.unit.guid, peak); _readings++; _readingTime += NSProcessInfo.processInfo.systemUptime - now;
+        if (_readings++) PFPublishPeaks(f.unit.guid, peak); _readingTime += NSProcessInfo.processInfo.systemUptime - now;
     }
 }
 - (void)tick { if (!_quiet) for (Follower *f in _units.allValues) [f tick]; }
