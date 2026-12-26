@@ -6,7 +6,7 @@ Eight preamps, 26 channels in, 26 out, and a mixer inside the box: the ProFire 2
 
 <p align="center"><img src="docs/images/panel-mixer.png" width="820" alt="The control panel: mixer of the ProFire 2626"></p>
 
-<p align="center"><b>⬇ Download: coming soon</b> · free, for Intel Macs</p>
+<p align="center"><a href="https://github.com/bhsardinha/OA-DICE-MAFW/releases/latest"><b>⬇ Download the latest version</b></a> · free, for Intel Macs</p>
 
 ## Where it comes from
 
@@ -52,7 +52,7 @@ For now this project is for the **ProFire 2626** only.
 
 ## Install
 
-1. **Download** the disk image.
+1. **Download** the disk image from the [latest release](https://github.com/bhsardinha/OA-DICE-MAFW/releases/latest).
 2. **Disable System Integrity Protection:** start in Recovery mode and run `csrutil disable` in Terminal. The driver is an unsigned kernel extension, and macOS loads it only this way. It makes the whole Mac less protected.
 3. **Run the installer.** It picks the right driver for your macOS and replaces M-Audio's old software; your settings stay. On macOS 11 and later, press **Allow** in System Settings › Privacy & Security.
 4. **Restart**, and play.
