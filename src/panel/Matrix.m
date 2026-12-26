@@ -48,16 +48,18 @@ static void Say(NSString *s, NSRect r, int ink, int at, BOOL capitals) {
 - (void)pick:(NSInteger)i { self.selected = i; if (_picked) _picked(i); }
 @end
 
-@implementation MXDropButton { BOOL _down; }
-- (void)drawRect:(NSRect)dirty {
-    static MXThemeElement *box; if (!box) box = [[MXThemeElement alloc] initWithBaseName:@"popup-control"]; [box drawVariant:@"base" inRect:self.bounds inView:self alpha:1];
-    CGFloat t = MAX(1, round(1.5 * MXZoom())), gap = MAX(2, round(2.5 * MXZoom())), w = MXZ(11), h = 3 * t + 2 * gap; NSSize b = self.bounds.size; for (int i = 0; i < 3; i++) Fill(_down ? 0xb4 : 0xff, MXZ(13), round((b.height - h) / 2) + i * (t + gap), w, t);
+/* AppKit's own pull-down under the panel's look. A menu popped up by hand from mouseDown: opened again and again after a click elsewhere. */
+@interface MXDropButtonCell : NSPopUpButtonCell @end
+@implementation MXDropButtonCell
+- (void)drawWithFrame:(NSRect)r inView:(NSView *)v {
+    static MXThemeElement *box; if (!box) box = [[MXThemeElement alloc] initWithBaseName:@"popup-control"]; [box drawVariant:@"base" inRect:r inView:v alpha:1];
+    CGFloat t = MAX(1, round(1.5 * MXZoom())), gap = MAX(2, round(2.5 * MXZoom())), w = MXZ(11), h = 3 * t + 2 * gap; for (int i = 0; i < 3; i++) Fill(self.isHighlighted ? 0xb4 : 0xff, MXZ(13), round((r.size.height - h) / 2) + i * (t + gap), w, t);
 }
-- (void)mouseDown:(NSEvent *)e { _down = YES; [self display]; [_dropMenu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, self.isFlipped ? self.bounds.size.height + 3 : -3) inView:self]; _down = NO; self.needsDisplay = YES; }
-- (BOOL)isAccessibilityElement { return YES; }
-- (NSAccessibilityRole)accessibilityRole { return NSAccessibilityMenuButtonRole; }
-- (NSString *)accessibilityLabel { return @"Matrix menu"; }
-- (BOOL)accessibilityPerformPress { [self mouseDown:NSApp.currentEvent]; return YES; }
+@end
+@implementation MXDropButton
+- (instancetype)initWithFrame:(NSRect)f {
+    if ((self = [super initWithFrame:f pullsDown:YES])) { self.cell = [[MXDropButtonCell alloc] initTextCell:@"" pullsDown:YES]; self.bordered = NO; self.autoenablesItems = NO; self.focusRingType = NSFocusRingTypeNone; ((NSPopUpButtonCell *)self.cell).altersStateOfSelectedItem = NO; self.accessibilityLabel = @"Matrix menu"; } return self;
+}
 @end
 
 #pragma mark The table
@@ -278,7 +280,7 @@ int MXTestRouter(id controller, NSString *dir) {
     /* undo, through a store on a file of its own */
     NSString *file = [NSTemporaryDirectory() stringByAppendingFormat:@"router test %d.plist", getpid()]; MXSettingsStore *s = [[MXSettingsStore alloc] initWithDevice:d path:file]; int was = [d sourceIn:MXRouteOutputs channel:1]; press(5, 1); [s flush]; is("undo knows its name", [s.undoName isEqual:@"Output Source"]); [s undo]; is("undone", [d sourceIn:MXRouteOutputs channel:1] == was); [s redo]; is("redone", [d sourceIn:MXRouteOutputs channel:1] == 5); [s stop]; unlink(file.fileSystemRepresentation);
     /* the menu of the matrices, on a store of its own */
-    { NSString *f2 = [file stringByAppendingString:@".2"]; MXSettingsStore *t = [[MXSettingsStore alloc] initWithDevice:d path:f2]; MXDropButton *b = Find(root, MXDropButton.class); NSMenu *menu = b.dropMenu; void (^choose)(NSString *) = ^(NSString *title) { [menu.delegate menuNeedsUpdate:menu]; NSInteger at = [menu indexOfItemWithTitle:title]; is(title.UTF8String, at >= 0); if (at >= 0) [menu performActionForItemAtIndex:at]; settle(); };
+    { NSString *f2 = [file stringByAppendingString:@".2"]; MXSettingsStore *t = [[MXSettingsStore alloc] initWithDevice:d path:f2]; MXDropButton *b = Find(root, MXDropButton.class); NSMenu *menu = b.menu; void (^choose)(NSString *) = ^(NSString *title) { [menu.delegate menuNeedsUpdate:menu]; NSInteger at = [menu indexOfItemWithTitle:title]; is(title.UTF8String, at >= 0); if (at >= 0) [menu performActionForItemAtIndex:at]; settle(); };
       is("the button is there, right of the route", b && !b.hidden && NSMaxX(b.frame) <= NSMaxX(m.frame) + 1); [d setSource:3 in:MXRouteOutputs channel:1]; [d setSource:55 in:MXRouteInputs channel:17]; [d setSource:33 in:MXRouteMixer channel:4]; [t flush]; NSDictionary *mine = MXMatrixOf(d);
       choose(@"Reset Outputs"); [t flush]; is("the outputs only", [d sourceIn:MXRouteOutputs channel:1] == 69 && [d sourceIn:MXRouteInputs channel:17] == 55 && [d sourceIn:MXRouteMixer channel:4] == 33); [t undo]; is("a reset undone", [MXMatrixOf(d) isEqual:mine]);
       choose(@"Reset All Three"); [t flush]; NSDictionary *reset = MXMatrixOf(d); is("all three", [d sourceIn:MXRouteInputs channel:17] == 17 && [d sourceIn:MXRouteMixer channel:4] == 4); [t undo]; is("undone in one step", [MXMatrixOf(d) isEqual:mine]); [t redo]; is("and redone", [MXMatrixOf(d) isEqual:reset]);

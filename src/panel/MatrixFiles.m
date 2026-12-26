@@ -49,10 +49,11 @@ static NSString *File(NSString *name) { return [Folder() stringByAppendingFormat
 static void Tell(NSString *what) { NSAlert *a = [NSAlert new]; a.messageText = what; [a runModal]; }
 
 @implementation MXMatrixMenu { __weak MXDeviceModel *_device; MXRouteView (^_view)(void); }
-- (instancetype)initWithDevice:(MXDeviceModel *)d view:(MXRouteView (^)(void))v { if ((self = [super init])) { _device = d; _view = [v copy]; _menu = [[NSMenu alloc] initWithTitle:@"Matrix"]; _menu.delegate = self; _menu.autoenablesItems = NO; } return self; }
+- (instancetype)initWithDevice:(MXDeviceModel *)d view:(MXRouteView (^)(void))v { if ((self = [super init])) { _device = d; _view = [v copy]; _menu = [[NSMenu alloc] initWithTitle:@"Matrix"]; _menu.delegate = self; _menu.autoenablesItems = NO; [self menuNeedsUpdate:_menu]; } return self; }      /* a pop-up button does not open an empty menu */
 - (NSMenuItem *)add:(NSString *)t action:(SEL)a what:(id)w { NSMenuItem *i = [_menu addItemWithTitle:t action:a keyEquivalent:@""]; i.target = self; i.representedObject = w; return i; }
 - (void)menuNeedsUpdate:(NSMenu *)m {
-    [m removeAllItems]; NSDictionary *now = MXMatrixOf(_device); NSArray *own = MXFilesIn(Folder());
+    [m removeAllItems]; [m addItemWithTitle:@"" action:NULL keyEquivalent:@""].hidden = YES;      /* a pull-down keeps its first item for itself */
+    NSDictionary *now = MXMatrixOf(_device); NSArray *own = MXFilesIn(Folder());
     for (NSString *name in own) { NSDictionary *x = MXMatrixFrom(PFReadSettings(File(name))); NSMenuItem *i = [self add:name action:@selector(load:) what:x]; i.enabled = x != nil; i.state = [x isEqual:now]; }
     if (own.count) [m addItem:NSMenuItem.separatorItem];
     [self add:@"Save Matrix\u2026" action:@selector(save:) what:nil]; [self add:@"Load Matrix from File\u2026" action:@selector(open:) what:nil]; if (own.count) [self add:@"Show My Matrices in Finder" action:@selector(show:) what:nil];

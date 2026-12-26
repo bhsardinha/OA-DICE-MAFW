@@ -133,7 +133,7 @@ static NSRect Zoomed(CGFloat x, CGFloat y, CGFloat w, CGFloat h) { return NSMake
     _route = [NSTextField labelWithString:@""]; _route.frame = Zoomed(520, 590, 341, 18); __weak typeof(self) me = self; __weak NSTextField *route = _route; MXRouteMatrix *table = _matrix;
     _matrix.says = ^(NSString *s) { NSMutableAttributedString *t = [[s ?: @"" themeControlTitleAttributedString] mutableCopy]; NSMutableParagraphStyle *p = [NSMutableParagraphStyle new]; p.alignment = NSTextAlignmentRight; p.lineBreakMode = NSLineBreakByTruncatingTail; [t addAttribute:NSParagraphStyleAttributeName value:p range:NSMakeRange(0, t.length)]; route.attributedStringValue = t; };
     __weak MXRouteMatrix *m = table; _views.picked = ^(NSInteger i) { m.view = (MXRouteView)i; [me showStyle]; }; _sides.picked = ^(NSInteger i) { m.stereo = i == 1; };
-    _drop = [[MXDropButton alloc] initWithFrame:Zoomed(869, 588, 48, 23)]; _drop.toolTip = @"Save, load and reset the matrices"; _files = [[MXMatrixMenu alloc] initWithDevice:deviceDescription view:^{ return m.view; }]; _drop.dropMenu = _files.menu;
+    _drop = [[MXDropButton alloc] initWithFrame:Zoomed(869, 588, 48, 23)]; _drop.toolTip = @"Save, load and reset the matrices"; _files = [[MXMatrixMenu alloc] initWithDevice:deviceDescription view:^{ return m.view; }]; _drop.menu = _files.menu;
     for (NSView *v in @[_matrix, _views, _sides, _route, _drop]) { v.hidden = YES; [fRootView addSubview:v]; } _matrix.device = deviceDescription;
 }
 - (void)showStyle {

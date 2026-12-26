@@ -11,9 +11,7 @@
 @end
 
 /* The same body with its arrow and three lines: opens a menu. */
-@interface MXDropButton : NSView
-@property (nonatomic, strong) NSMenu *dropMenu;
-@end
+@interface MXDropButton : NSPopUpButton @end                          /* its menu's first item is never shown */
 
 @interface MXRouteMatrix : NSView
 @property (nonatomic, strong) MXDeviceModel *device;
