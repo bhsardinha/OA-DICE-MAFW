@@ -42,7 +42,7 @@ New in this version:
 - **Menu bar icon,** with the most used controls. The panel can live in the menu bar or in the Dock.
 - **Undo and redo,** 100 steps.
 - **Trackpad and scroll wheel** on faders and knobs; hold Control for fine steps.
-- **Size:** 115% by default, from 100 to 200%: `defaults write com.openaudio.dice.panel PanelZoom 1.5`.
+- **Size:** 115% by default, from 100 to 200% in **Window › Panel Size**. The panel opens again in the new size.
 
 ## Installer
 

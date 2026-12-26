@@ -1,6 +1,8 @@
 /* The ProFire control panel, 64-bit. It edits the settings file; the Agent takes the changes from there to the interface. This program never touches it.
    --background      no window until the menu bar icon is clicked (launch at login)
    --settings FILE   edit this file instead of the connected interface's
+   --tab NAME        open at this tab
+   --choose-size N   as Window > Panel Size does (100 to 200), to try it
    --open-status-menu   as a right click on the icon does, for pictures
    Checks, which leave the user's settings alone:
    --check-updates   print what the update check finds
@@ -46,7 +48,9 @@ static NSString *Option(NSString *name) { NSArray *a = NSProcessInfo.processInfo
     _status = [MXStatusMenu new]; _status.owner = self; [self presentationChanged]; [MXPrefs updateLaunchAgentIfMoved];
     PFObserve(PFStateChanged, self, @selector(stateChanged:)); PFObserve(PFSettingsChanged, self, @selector(stateChanged:)); [self showLock];
     _meters = [NSTimer timerWithTimeInterval:1 / 15.0 repeats:YES block:^(NSTimer *t) { __strong typeof(self) s = me; if (s) MXUpdateMeters(s->fDeviceWindowInstance); }]; [NSRunLoop.mainRunLoop addTimer:_meters forMode:NSRunLoopCommonModes];
-    if (![args containsObject:@"--background"]) [self openPanelAtTab:nil];
+    if (![args containsObject:@"--background"]) [self openPanelAtTab:Option(@"--tab")];
+    if (Option(@"--tab")) [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidFinishRestoringWindowsNotification object:nil queue:nil usingBlock:^(NSNotification *n) { [owner openPanelAtTab:Option(@"--tab")]; }];   /* macOS brings back the tab of the last time */
+    if (Option(@"--choose-size")) { NSMenuItem *i = [NSMenuItem new]; i.tag = Option(@"--choose-size").intValue; [self performSelector:@selector(chooseSize:) withObject:i afterDelay:1]; }
     if ([args containsObject:@"--open-status-menu"]) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self->_status open]; });
 }
 /* The settings of another interface get a window of their own; the old one is only put away: its nib objects still watch each other. */
@@ -95,12 +99,26 @@ static NSString *Option(NSString *name) { NSArray *a = NSProcessInfo.processInfo
     NSUndoManager *t = self.typing; NSString *n = undo ? _store.undoName : _store.redoName, *verb = undo ? @"Undo" : @"Redo";
     i.title = t || !n ? verb : [NSString stringWithFormat:@"%@ %@", verb, n]; return t ? (undo ? t.canUndo : t.canRedo) : n != nil;
 }
+/* The size is worked out once, when the panel starts. So a new size means a new start, at the same tab; this one goes only when the other is there. */
+- (void)chooseSize:(NSMenuItem *)i {
+    NSUserDefaults *u = NSUserDefaults.standardUserDefaults; id old = [u objectForKey:@"PanelZoom"]; if (i.tag < 100 || i.tag > 200 || i.tag == lround(MXZoom() * 100)) return;
+    [fDeviceWindowInstance.window makeFirstResponder:nil]; [_store flush]; [u setDouble:i.tag / 100.0 forKey:@"PanelZoom"]; [u synchronize];
+    NSMutableArray *args = [@[@"--tab", fDeviceWindowInstance.tabView.selectedTabViewItem.label] mutableCopy]; if (Option(@"--settings")) [args addObjectsFromArray:@[@"--settings", Option(@"--settings")]];
+    NSError *e; if ([NSWorkspace.sharedWorkspace launchApplicationAtURL:NSBundle.mainBundle.bundleURL options:NSWorkspaceLaunchNewInstance configuration:@{NSWorkspaceLaunchConfigurationArguments: args} error:&e]) { [NSApp terminate:nil]; return; }
+    if (old) [u setObject:old forKey:@"PanelZoom"]; else [u removeObjectForKey:@"PanelZoom"];
+    NSAlert *a = [NSAlert new]; a.messageText = @"The panel could not be opened in the new size."; a.informativeText = e.localizedDescription ?: @""; [a runModal];
+}
 - (void)installMenuBar {
     NSMenu *bar = [NSMenu new]; NSMenu *(^menu)(NSString *) = ^(NSString *t) { NSMenu *m = [[NSMenu alloc] initWithTitle:t]; [bar addItemWithTitle:t action:NULL keyEquivalent:@""].submenu = m; return m; };
     NSMenu *m = menu(@"OA DICE MAFW"); [m addItemWithTitle:@"Hide OA DICE MAFW" action:@selector(hide:) keyEquivalent:@"h"]; [m addItem:NSMenuItem.separatorItem]; [m addItemWithTitle:@"Quit OA DICE MAFW" action:@selector(terminate:) keyEquivalent:@"q"];
     m = menu(@"Edit"); [m addItemWithTitle:@"Undo" action:@selector(undoChange:) keyEquivalent:@"z"].target = self; [m addItemWithTitle:@"Redo" action:@selector(redoChange:) keyEquivalent:@"Z"].target = self; [m addItem:NSMenuItem.separatorItem]; [m addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"]; [m addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"]; [m addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"]; [m addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
     [bar addItemWithTitle:@"Presets" action:NULL keyEquivalent:@""].submenu = _barPresets.menu;
     m = menu(@"Window"); int n = 1; for (NSString *t in @[@"Mixer", @"Router", @"Settings", @"About"]) [m addItemWithTitle:t action:@selector(showTab:) keyEquivalent:@(n++).stringValue].target = self;
+    NSMenu *sizes = [[NSMenu alloc] initWithTitle:@"Panel Size"]; [m addItem:NSMenuItem.separatorItem]; [m addItemWithTitle:@"Panel Size" action:NULL keyEquivalent:@""].submenu = sizes;
+    for (NSNumber *z in @[@100, @115, @130, @150, @175, @200]) {
+        NSMenuItem *i = [sizes addItemWithTitle:[NSString stringWithFormat:z.intValue == 115 ? @"%@%% (Default)" : @"%@%%", z] action:@selector(chooseSize:) keyEquivalent:@""];
+        i.target = self; i.tag = z.intValue; i.state = i.tag == lround(MXZoom() * 100) ? NSControlStateValueOn : NSControlStateValueOff;
+    }
     [m addItem:NSMenuItem.separatorItem]; [m addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"]; [m addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"]; NSApp.mainMenu = bar;
 }
 /* Every control's place in its tab, to compare with the nib after the window has been shown and resized. */
