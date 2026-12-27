@@ -27,11 +27,17 @@ void PFMakeApplication(NSDictionary *settings, uint32_t q[4]);
 void PFMakeStandalone(NSDictionary *settings, uint32_t q[5]);
 /* The three name tables CoreAudio shows, by the property that takes each. */
 NSDictionary<NSString *, NSDictionary *> *PFMakeChannelNames(NSDictionary *settings, int model, int rate);
-enum { PFMeters = 20 };                                                  /* 18 mixer channels, Mixer Out left and right */
+/* The 610 has five mixers of 16 inputs, one for each output pair; the 2626 has one, with aux sends. What a mixer is made of ("channelPairs",
+   "masterMixPair") is in the settings themselves for the 2626, and under the mixer's name for the 610. */
+enum { PF610Mixers = 5 };
+NSString *PFMixerName(int mixer);                                       /* the 610's: mixer12, mixer34, mixer56, mixer78, mixer910 */
+int PFMixerCount(int model);
+int PFMixerSlot(NSDictionary *general, int model, int mixer, int rate);   /* which of the unit's output pairs it takes; -1: off, as only two work above 96 kHz */
+enum { PFMeters = 28, PFShownMeters = 20 };                              /* 18 mixer channels, then left and right of each mixer's output. Shown: the channels and one output */
 /* The unit's peak section to the mixer's meters: each entry is level << 16 | route, so they are found by the destination they measure. */
 void PFFindPeaks(const uint32_t *section, uint32_t count, uint16_t peak[PFMeters]);
 /* In whole dB, -64 to 0; "metersPostFader" adds the fader and the pan, and silences what is muted or not soloed. */
-void PFMeterLevels(const uint16_t peak[PFMeters], NSDictionary *settings, int dB[PFMeters]);
+void PFMeterLevels(const uint16_t peak[PFMeters], NSDictionary *settings, int model, int mixer, int dB[PFShownMeters]);
 /* The rate an external clock runs at, from the unit's four external sync registers; 0 if it is not a rate the unit has. */
 int PFExternalRate(const uint32_t q[4], int smuxMode, int currentRate);
 /* The factory settings with the saved ones over them, as -[MXDeviceModel loadSettings:] does. */

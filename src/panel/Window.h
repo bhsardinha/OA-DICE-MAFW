@@ -5,6 +5,8 @@
 @property (nonatomic, readonly) MXTabView *tabView;
 - (void)setDeviceModel:(MXDeviceModel *)device;
 - (MXDeviceModel *)deviceModel;
+- (void)selectTab:(NSString *)key;                                   /* none of that name: stays */
+@property (nonatomic, readonly) NSString *selectedTab;
 @end
 
 @interface MXTabItemController : NSResponder {
@@ -13,6 +15,9 @@
 }
 @property (nonatomic, strong) MXDeviceModel *device;
 @property (nonatomic, readonly) NSString *labelString;
+@property (nonatomic, readonly) NSString *tabKey;                    /* what the menus call it by; the user may change the label of a 610's mixer */
+@property (nonatomic) int mixerIndex;                                /* the 610's five mixers share a nib; set before the device */
+- (NSTabViewItem *)makeTab;
 @property (nonatomic, readonly) NSSize idealSize;
 @property (nonatomic, copy) void (^sizeChanged)(void);              /* called by the tab when its idealSize is another */
 - (int)setting:(NSString *)key;                                      /* 0 when there is none */

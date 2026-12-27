@@ -5,7 +5,16 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 
-NSString *const PFSettingsChanged = @"com.openaudio.dice.settings-changed", *const PFStateChanged = @"com.openaudio.dice.state-changed", *const PFMetersWanted = @"com.openaudio.dice.meters-wanted";
+/* Test builds talk among themselves: nothing they say reaches the Agent and the panel of the user. */
+#if defined(PF_TESTS) || defined(MX_TESTS)
+#define Space "com.openaudio.dice.test."
+#define Memory "/oadice.test.%u"
+#else
+#define Space "com.openaudio.dice."
+#define Memory "/oadice.meters.%u"
+#endif
+
+NSString *const PFSettingsChanged = @Space "settings-changed", *const PFStateChanged = @Space "state-changed", *const PFMetersWanted = @Space "meters-wanted";
 
 static NSString *support(NSString *file) {
     NSString *d = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/OpenAudio DICE MAFW"];
@@ -17,26 +26,26 @@ static void tell(NSString *name, NSString *object) {
 }
 void PFTell(NSString *name, NSString *object) { tell(name, object); }
 
-typedef struct { uint64_t guid, time; uint16_t peak[20]; } Peaks;       /* a reading caught half written shows one wrong meter until the next */
+typedef struct { uint64_t guid, time; uint16_t peak[PFMeters]; } Peaks;       /* new ones only at the end: an older Agent or panel may be running; a reading caught half written shows one wrong meter until the next */
 static BOOL ownPeaks;
 void PFUseOwnPeaks(void) { ownPeaks = YES; }
 static volatile Peaks *shared(void) {
     static Peaks *p; if (p) return p;
     if (ownPeaks) return p = calloc(1, sizeof *p);
-    char name[32]; snprintf(name, sizeof name, "/oadice.meters.%u", getuid()); int f = shm_open(name, O_RDWR | O_CREAT, 0600); if (f < 0) return NULL;
+    char name[32]; snprintf(name, sizeof name, Memory, getuid()); int f = shm_open(name, O_RDWR | O_CREAT, 0600); if (f < 0) return NULL;
     struct stat s; if (!fstat(f, &s) && s.st_size < (off_t)sizeof *p) ftruncate(f, sizeof *p);
     void *m = mmap(NULL, sizeof *p, PROT_READ | PROT_WRITE, MAP_SHARED, f, 0); close(f); return m == MAP_FAILED ? NULL : (p = m);
 }
-static const char *peaksNews(void) { static char n[48]; if (!*n) snprintf(n, sizeof n, "com.openaudio.dice.peaks.%u", getuid()); return n; }
-void PFPublishPeaks(uint64_t guid, const uint16_t peak[20]) {
+static const char *peaksNews(void) { static char n[48]; if (!*n) snprintf(n, sizeof n, Space "peaks.%u", getuid()); return n; }
+void PFPublishPeaks(uint64_t guid, const uint16_t peak[PFMeters]) {
     volatile Peaks *p = shared(); if (!p) return;
-    for (int i = 0; i < 20; i++) p->peak[i] = peak[i];
+    for (int i = 0; i < PFMeters; i++) p->peak[i] = peak[i];
     p->guid = guid; p->time = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); if (!ownPeaks) notify_post(peaksNews());
 }
 void PFOnPeaks(void (^news)(void)) { static int token; notify_register_dispatch(peaksNews(), &token, dispatch_get_main_queue(), ^(int t) { (void)t; news(); }); }
-BOOL PFReadPeaks(uint64_t guid, uint16_t peak[20]) {
+BOOL PFReadPeaks(uint64_t guid, uint16_t peak[PFMeters]) {
     volatile Peaks *p = shared(); if (!p || p->guid != guid || clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - p->time > 500000000) return NO;
-    for (int i = 0; i < 20; i++) peak[i] = p->peak[i];
+    for (int i = 0; i < PFMeters; i++) peak[i] = p->peak[i];
     return YES;
 }
 void PFObserve(NSString *name, id observer, SEL selector) {
@@ -86,7 +95,7 @@ BOOL PFChangeSettings(NSString *path, NSDictionary *changes, NSError **error) {
     return ok;
 }
 
-static NSString *mixerPort(uint64_t guid) { return [NSString stringWithFormat:@"com.openaudio.dice.mixer.%llX", guid]; }
+static NSString *mixerPort(uint64_t guid) { return [NSString stringWithFormat:@Space "mixer.%llX", guid]; }
 @interface PFMixerListener : NSObject { @public CFMessagePortRef port; void (^take)(const uint32_t *); } @end
 @implementation PFMixerListener
 - (void)dealloc { if (port) { CFMessagePortInvalidate(port); CFRelease(port); } }

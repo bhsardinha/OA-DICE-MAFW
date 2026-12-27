@@ -341,23 +341,35 @@ static NSColor *RGB(int c) { return [NSColor colorWithCalibratedRed:(c >> 16) / 
 
 /* 1.1.4 has 12 on each side of the label (0x24679). Bernardo knows the wider tabs of the manual's pictures as the original: 36 there. */
 #define TabHeight MXZ(33)
-#define TabPadding MXZ(36)
-@implementation MXTabView { MXThemeElement *_tab; NSTabViewItem *_pressed; }
+/* The 610's seven tabs keep the 12, or they would not fit. The guide's pictures show them so. */
+@implementation MXTabItem
+- (void)setDisabledBecause:(NSString *)s { if (s == _disabledBecause || [s isEqual:_disabledBecause]) return; _disabledBecause = [s copy]; [(MXTabView *)self.tabView performSelector:@selector(itemsChanged)]; }
+- (void)setLabel:(NSString *)s { [super setLabel:s]; self.tabView.needsDisplay = YES; }
+@end
+static CGFloat FixedWidth(NSTabViewItem *i) { return [i isKindOfClass:MXTabItem.class] ? MXZ(((MXTabItem *)i).fixedWidth) : 0; }
+@implementation MXTabView { MXThemeElement *_tab; NSTabViewItem *_pressed; NSArray<NSString *> *_notes; }
+- (CGFloat)padding { return FixedWidth(self.tabViewItems.firstObject) ? MXZ(12) : MXZ(36); }
 - (instancetype)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) ClipToBounds(self); return self; }
 - (NSRect)rectForItem:(NSTabViewItem *)item {
     CGFloat x = 0;
     for (NSTabViewItem *i in self.tabViewItems) {
-        CGFloat w = ceil([i.label themeTabLabelAttributedStringWithStyle:MXStyleSelected | MXStylePressed].size.width) + 2 * TabPadding;
+        CGFloat w = (FixedWidth(i) ?: ceil([i.label themeTabLabelAttributedStringWithStyle:MXStyleSelected | MXStylePressed].size.width)) + 2 * self.padding;
         if (i == item) return NSMakeRect(x, 0, w, TabHeight);
         x += w + 1;
     }
     return NSZeroRect;
 }
+- (NSRect)labelRectForItem:(NSTabViewItem *)i { return NSInsetRect([self rectForItem:i], self.padding, 0); }
+- (void)itemsChanged {                                               /* a tool tip's owner is not kept by the view */
+    [self removeAllToolTips]; NSMutableArray *n = [NSMutableArray array]; self.needsDisplay = YES;
+    for (NSTabViewItem *i in self.tabViewItems) if ([i isKindOfClass:MXTabItem.class] && ((MXTabItem *)i).disabledBecause) { NSString *s = ((MXTabItem *)i).disabledBecause; [n addObject:s]; [self addToolTipRect:[self rectForItem:i] owner:s userData:NULL]; }
+    _notes = n;
+}
 - (NSRect)contentRect { NSRect b = self.bounds; return NSMakeRect(MXZ(10), TabHeight, b.size.width - 2 * MXZ(10), b.size.height - TabHeight - MXZ(13)); }
 - (NSTabViewItem *)tabViewItemAtPoint:(NSPoint)p { for (NSTabViewItem *i in self.tabViewItems) if ([self mouse:p inRect:[self rectForItem:i]]) return i; return nil; }
 - (void)mouseDown:(NSEvent *)e { [self mouseDragged:e]; }
 - (void)mouseDragged:(NSEvent *)e { _pressed = [self tabViewItemAtPoint:[self convertPoint:e.locationInWindow fromView:nil]]; self.needsDisplay = YES; }
-- (void)mouseUp:(NSEvent *)e { [self mouseDragged:e]; if (_pressed) [self selectTabViewItem:_pressed]; _pressed = nil; self.needsDisplay = YES; }
+- (void)mouseUp:(NSEvent *)e { [self mouseDragged:e]; NSTabViewItem *i = _pressed; if (i) [self selectTabViewItem:i]; _pressed = nil; self.needsDisplay = YES; if (e.clickCount == 2 && [i isKindOfClass:MXTabItem.class] && ((MXTabItem *)i).rename) ((MXTabItem *)i).rename(); }
 - (void)selectTabViewItem:(NSTabViewItem *)i { [super selectTabViewItem:i]; self.needsDisplay = YES; }
 - (void)drawTab:(NSTabViewItem *)item first:(BOOL)first {
     if (!_tab) { _tab = [[MXThemeElement alloc] initWithBaseName:@"tab"]; [_tab setVariant:@"leftmost-selected" inheritsFromVariant:@"selected"]; [_tab setVariant:@"selected" inheritsFromVariant:@"base"]; [_tab setVariant:@"leftmost" inheritsFromVariant:@"base"]; }
@@ -366,7 +378,7 @@ static NSColor *RGB(int c) { return [NSColor colorWithCalibratedRed:(c >> 16) / 
         r.size.height += MXZ(30); [_tab drawVariant:@"leftmost" inRect:r inView:self alpha:1];
         r.size.width -= 1; if (on) [_tab drawVariant:@"leftmost-selected" inRect:r inView:self alpha:1];
     } else { [_tab drawVariant:@"base" inRect:r inView:self alpha:1]; if (on) [_tab drawVariant:@"selected" inRect:NSInsetRect(r, 1, 0) inView:self alpha:1]; }
-    NSAttributedString *s = [item.label themeTabLabelAttributedStringWithStyle:(on ? MXStyleSelected : 0) | (item == _pressed ? MXStylePressed : 0)]; NSSize z = s.size;
+    NSAttributedString *s = [item.label themeTabLabelAttributedStringWithStyle:(on ? MXStyleSelected : 0) | (item == _pressed ? MXStylePressed : 0) | ([item isKindOfClass:MXTabItem.class] && ((MXTabItem *)item).disabledBecause ? MXStyleDisabled : 0)]; NSSize z = s.size;
     [s drawInRect:NSMakeRect(round(NSMidX(t) - z.width / 2), t.origin.y + MXZ(z.height / MXZoom() - 11), ceil(z.width), t.size.height)];
 }
 - (void)drawRect:(NSRect)dirty {

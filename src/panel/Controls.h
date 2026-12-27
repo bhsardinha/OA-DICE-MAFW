@@ -24,4 +24,11 @@
 - (void)tile:(BOOL)animate;                                          /* YES also stores the order */
 @end
 @interface MXTabView : NSTabView
+- (NSRect)labelRectForItem:(NSTabViewItem *)item;
+@end
+/* A mixer of the 610: a name the user can change with a double click, in a tab that keeps its width; gray, with the reason, while the unit does not have it. */
+@interface MXTabItem : NSTabViewItem
+@property (nonatomic) CGFloat fixedWidth;                            /* of the label, in the original's points */
+@property (nonatomic, copy) NSString *disabledBecause;               /* nil: enabled */
+@property (nonatomic, copy) void (^rename)(void);
 @end

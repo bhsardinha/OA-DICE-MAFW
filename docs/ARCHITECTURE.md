@@ -8,6 +8,8 @@ A simple audio interface plays what the driver sends it. The ProFire 2626 does n
 
 The 2626 also works without a computer, as a converter. For that it has a **standalone routing**: analog inputs to ADAT, ADAT to analog outputs. The computer has no place in it.
 
+The ProFire 610 is built the same way, with **five mixers** of 16 channels: up to 96 kHz each pair of outputs plays its own. Its standalone routing takes analog inputs 1 and 2 to analog outputs 1 and 2 and to S/PDIF, and S/PDIF to analog outputs 3 and 4. What follows holds for both.
+
 After power-on the box uses the standalone routing. The driver loads a routing for the computer, but the box replaces it with the standalone one again. The result: the audio arrives at the box, the box reports both streams as received, and every output is silent. Loading the router once more gives sound immediately.
 
 So something on the Mac has to watch the box and load the routing whenever it is lost. That is the Agent.

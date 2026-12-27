@@ -16,4 +16,11 @@ P
 shoot() { CFFIXED_USER_HOME="$W/home" "build/panel-tests/OA DICE MAFW.app/Contents/MacOS/OA DICE MAFW" -PanelZoom 1.15 -AgentPath "$PWD/build/agent/ProFire Agent.app" --settings "$F" --meters --shots "$W/$1"; }
 mkdir "$W/matrix"; shoot out; mv "$F.matrix" "$F"; shoot matrix
 for t in Mixer Router Settings About; do cp "$W/out/$t.png" "docs/images/panel-$(echo $t | tr A-Z a-z).png"; done
+F="$W/home/Library/Preferences/com.m-audio.profire610.D6C0000123456.plist"; mkdir "$W/610"
+python3 - "$F" <<'P'
+import plistlib, sys
+def mix(levels): return [{"levelL": v, "levelR": v} if v is not None else {} for v in levels]
+plistlib.dump({"generalSettings": {"sampleRate": 48000}, "mixer12": {"channelPairs": mix([-6, -9, None, 0, -4, -8, None, None])}}, open(sys.argv[1], "wb"))
+P
+shoot 610; cp "$W/610/mixer12.png" docs/images/panel-610.png
 cp "$W/matrix/Mixer-Enhanced.png" docs/images/panel-mixer-enhanced.png; cp "$W/matrix/Router-Enhanced.png" docs/images/panel-matrix.png

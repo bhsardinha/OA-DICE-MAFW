@@ -28,6 +28,8 @@
 @implementation MXTabItemController { NSSize _ideal; }
 - (void)awakeFromNib { [super awakeFromNib]; if (!_ideal.width) _ideal = fRootView.frame.size; }   /* runs again for every nib the tab loads */
 - (NSString *)labelString { return @"Unknown"; }
+- (NSString *)tabKey { return self.labelString; }
+- (NSTabViewItem *)makeTab { NSTabViewItem *i = [[NSTabViewItem alloc] initWithIdentifier:self]; i.label = self.labelString; return i; }
 - (NSSize)idealSize { return _ideal; }
 - (NSView *)rootView { return fRootView; }
 - (MXDeviceModel *)device { return deviceDescription; }
@@ -88,6 +90,29 @@ enum { ClockSPDIF = 0, ClockADATA = 5, ClockADATB = 6, ClockWord = 7, ClockInter
     else if (what == PortBContext) { [self refresh:@[@"syncSourceIsADAT"]]; fOpticalPortBModeMenuButton.needsDisplay = YES; }
     else if (what == RateContext) fSampleRateMenuButton.needsDisplay = YES;
     else if (what == KnobContext) [self showKnob];
+}
+@end
+
+/* The 610's: fewer clocks, no optical ports, and the two mixers that work above 96 kHz. */
+@interface MX610HardwareSettingsController : MXHardwareSettingsController @end
+@implementation MX610HardwareSettingsController { IBOutlet MXMenuButton *fActiveMixer1Button, *fActiveMixer2Button; }
+static NSString *const MixersContext = @"mixers";
+- (void)setDevice:(MXDeviceModel *)d {
+    [super setDevice:d]; [self observeSettings:@[@"activeMixerAt192kHz1", @"activeMixerAt192kHz2"] context:MixersContext];
+    for (int i = 0; i < PF610Mixers; i++) [[d mixer:i][@"generalSettings"] addObserver:self forKeyPath:@"monitorName" options:0 context:(void *)MixersContext];
+    [self resetMenus]; [self refresh:@[@"sampleRateMenuEnabled", @"standaloneSampleRateMenuEnabled", @"activeMixerMenuEnabled"]];
+}
+- (void)adjustOpticalPortBSetting {}                                 /* it has none, and nothing about one may get into its settings */
+- (BOOL)standaloneSampleRateMenuEnabled { return self.standaloneSampleRatesVisible; }
+- (BOOL)activeMixerMenuEnabled { return [self setting:@"sampleRate"] > 96000; }
+- (void)resetMenus {                                                 /* the mixer chosen in one cannot be chosen in the other */
+    int one = [self setting:@"activeMixerAt192kHz1"], two = [self setting:@"activeMixerAt192kHz2"]; NSArray *b = @[fActiveMixer1Button, fActiveMixer2Button];
+    for (int k = 0; k < 2; k++) { NSMenu *m = [b[k] menu]; m.autoenablesItems = NO; for (int i = 0; i < PF610Mixers && i < m.numberOfItems; i++) { NSMenuItem *t = [m itemAtIndex:i]; t.title = [self.device mixer:i][@"generalSettings"][@"monitorName"] ?: @""; t.enabled = i != (k ? one : two); } [b[k] setNeedsDisplay:YES]; }
+}
+- (void)observeValueForKeyPath:(NSString *)p ofObject:(id)o change:(NSDictionary *)c context:(void *)x {
+    NSString *what = (__bridge NSString *)x; if (what == MixersContext) { [self resetMenus]; return; }
+    [super observeValueForKeyPath:p ofObject:o change:c context:x];
+    if (what == RateContext) [self refresh:@[@"activeMixerMenuEnabled"]]; if (what == StandaloneContext) [self refresh:@[@"standaloneSampleRateMenuEnabled"]];
 }
 @end
 
@@ -192,14 +217,16 @@ static NSRect Zoomed(CGFloat x, CGFloat y, CGFloat w, CGFloat h) { return NSMake
 @end
 
 /* M-Audio's banner with our line in its empty band, between the words and the picture of the unit (108 to 140 of its 255 points). Their file stays as it is. */
-static NSImage *Banner(NSImage *original) {
+/* The 610's picture has no room between its words and the unit: there the unit stands 18 points lower, on the same black. */
+static NSImage *Banner(NSImage *original, BOOL is610) {
     if (!original) return nil;
     NSSize s = original.size; CGFloat k = s.width / 660;
     return [NSImage imageWithSize:s flipped:NO drawingHandler:^BOOL(NSRect r) {
         [original drawInRect:r fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+        if (is610) { CGFloat h = s.height - 110 * k; [NSColor.blackColor set]; NSRectFill(NSMakeRect(0, 0, s.width, h)); [original drawInRect:NSMakeRect(0, 0, s.width, h - 18 * k) fromRect:NSMakeRect(0, 18 * k, s.width, h - 18 * k) operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil]; }
         NSFont *f = [NSFont fontWithName:@"Avenir-Light" size:15 * k] ?: [NSFont systemFontOfSize:15 * k weight:NSFontWeightLight]; NSMutableParagraphStyle *middle = [NSMutableParagraphStyle new]; middle.alignment = NSTextAlignmentCenter;
-        CGFloat base = s.height - 122 * k - f.capHeight / 2;         /* the capitals stand in the middle of the band; 331 is the middle of the original's words */
-        [@"\u2013  OpenAudio Project MOD  \u2013" drawWithRect:NSMakeRect((331 - 300) * k, base, 600 * k, 0) options:0 attributes:@{NSFontAttributeName: f, NSForegroundColorAttributeName: NSColor.whiteColor, NSKernAttributeName: @(2.4 * k), NSParagraphStyleAttributeName: middle}];
+        CGFloat base = s.height - (is610 ? 120 : 122) * k - f.capHeight / 2;         /* the capitals stand in the middle of the band; 331 is the middle of the original's words */
+        [@"\u2013  OpenAudio Project MOD  \u2013" drawWithRect:NSMakeRect(((is610 ? 343 : 331) - 300) * k, base, 600 * k, 0) options:0 attributes:@{NSFontAttributeName: f, NSForegroundColorAttributeName: NSColor.whiteColor, NSKernAttributeName: @(2.4 * k), NSParagraphStyleAttributeName: middle}];
         return YES;
     }];
 }
@@ -229,7 +256,7 @@ enum { FooterExtra = 14 };                                           /* room for
 }
 - (void)setDevice:(MXDeviceModel *)d {
     [super setDevice:d]; MXReplaceLinks(fRootView);
-    fAboutImageView.imageAlignment = NSImageAlignTopLeft; fAboutImageView.imageScaling = NSImageScaleNone; fAboutImageView.image = Banner(MXThemeImage([d valueForKey:@"aboutGraphicName"]));
+    fAboutImageView.imageAlignment = NSImageAlignTopLeft; fAboutImageView.imageScaling = NSImageScaleNone; fAboutImageView.image = Banner(MXThemeImage([d valueForKey:@"aboutGraphicName"]), d.model == PF610);
     fCopyRightTextView.string = [[d valueForKey:@"aboutCopyRightString"] ?: @"" stringByAppendingString:@"\nOpenAudio mod \u00a9 2026 Bernardo Sardinha. Independent; not made, endorsed or supported by M-Audio or inMusic."];
     NSDictionary *os = [NSDictionary dictionaryWithContentsOfFile:@"/System/Library/CoreServices/SystemVersion.plist"]; NSString *unknown = MXLocalized(@"<unknown>");
     uint64_t hz = 0, guid = [[d valueForKey:@"GUID"] unsignedLongLongValue]; size_t n = sizeof hz; sysctlbyname("hw.cpufrequency", &hz, &n, NULL, 0);
@@ -281,16 +308,16 @@ void MXPrepareNoDeviceWindow(NSWindow *w) {
 - (MXTabView *)tabView { return fTabView; }
 - (MXDeviceModel *)deviceModel { return _device; }
 - (void)setDeviceModel:(MXDeviceModel *)d {
-    _device = d; _keep = [NSMutableArray array]; self.window.title = d.displayName;
+    _device = d; _keep = [NSMutableArray array]; self.window.title = d.displayName; int mixers = 0;
     for (NSString *name in [d valueForKey:@"controllerNibs"]) {
         fTabViewItemInstance = nil; NSArray *top = nil; NSNib *nib = [[NSNib alloc] initWithNibNamed:name bundle:nil];
         if (![nib instantiateWithOwner:self topLevelObjects:&top] || !fTabViewItemInstance) { NSLog(@"the %@ nib did not load", name); continue; }
         if (![fTabViewItemInstance isKindOfClass:MXTabItemController.class]) { NSLog(@"%@: its controller is not written yet, left out", name); continue; }
-        MXTabItemController *c = fTabViewItemInstance; [_keep addObject:top]; [_keep addObject:c];
+        MXTabItemController *c = fTabViewItemInstance; if ([name isEqual:@"610MixerView"]) c.mixerIndex = mixers++; [_keep addObject:top]; [_keep addObject:c];
         /* Laid out once at the original's size, enlarged, then frozen: changing tabs moves no control. */
         NSView *v = [c valueForKey:@"rootView"]; NSSize ideal = c.idealSize; [v setFrameSize:NSMakeSize(ideal.width - 10, ideal.height - 6)]; MXZoomTree(v); c.device = d; ClipAll(v);
         __weak typeof(self) me = self; __weak MXTabItemController *tab = c; c.sizeChanged = ^{ if (tab && tab == me.selected) [me fitWindow]; };
-        NSTabViewItem *i = [[NSTabViewItem alloc] initWithIdentifier:c]; i.label = c.labelString; i.view = v; [fTabView addTabViewItem:i];
+        NSTabViewItem *i = [c makeTab]; i.view = v; [fTabView addTabViewItem:i];
     }
 }
 /* The tab's own size plus 10 on each side and 43 above. The original counted a 22 point title bar as well; its height has changed since. */
@@ -299,6 +326,8 @@ void MXPrepareNoDeviceWindow(NSWindow *w) {
     if (_selected) self.nextResponder = _selected.nextResponder;
     _selected = i.identifier; _selected.nextResponder = self.nextResponder; self.nextResponder = _selected; [self fitWindow];
 }
+- (void)selectTab:(NSString *)key { for (NSTabViewItem *i in fTabView.tabViewItems) if ([[i.identifier tabKey] isEqual:key]) { [fTabView selectTabViewItem:i]; return; } }
+- (NSString *)selectedTab { return [fTabView.selectedTabViewItem.identifier tabKey]; }
 - (MXTabItemController *)selected { return _selected; }
 - (void)fitWindow {
     NSSize s = _selected.idealSize; NSRect old = self.window.frame, f = [self.window frameRectForContentRect:NSMakeRect(0, 0, MXZ(s.width - 10) + 2 * MXZ(5) + 2 * MXZ(10), MXZ(s.height - 6) + MXZ(13) + MXZ(33) + MXZ(13))];

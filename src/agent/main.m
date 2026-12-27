@@ -8,6 +8,16 @@
 #import "ProFireSettings.h"
 #import "ProFireUnit.h"
 #import "ProFireAudio.h"
+#ifdef PF_TESTS
+#import "EmulatedUnit.h"
+/* CoreAudio's part for a unit made of memory. */
+@interface EmulatedAudio : ProFireAudio @property EmulatedUnit *unit; @end
+@implementation EmulatedAudio { int _source; }
+- (NSDictionary *)current { return @{@"syncSource": @(_source ?: 12), @"sampleRate": @((int)_unit->low[_unit->global + 0x5c / 4])}; }
+- (void)apply:(NSDictionary *)w { if (w[@"syncSource"]) _source = [w[@"syncSource"] intValue]; if (w[@"sampleRate"] && ![w[@"sampleRate"] isEqual:self.current[@"sampleRate"]]) [_unit setRate:[w[@"sampleRate"] intValue]]; }
+- (void)setNames:(NSDictionary *)names { (void)names; }
+@end
+#endif
 
 static NSString *const PanelID = @"com.m-audio.firewire2.panel";
 
@@ -21,7 +31,7 @@ static NSDictionary *settingsFor(ProFireUnit *u, NSString *path) {
 /* Keeps the file, the unit and the system in step. The file's values go to the unit and the system when the unit appears, when the original panel ends
    and when the file changes: our panel only writes the file and never the unit. A change made in the system (Audio MIDI Setup, a DAW) goes to the file. */
 @interface Follower : NSObject
-- (instancetype)initWithUnit:(ProFireUnit *)unit driver:(io_service_t)driver;
+- (instancetype)initWithUnit:(ProFireUnit *)unit audio:(ProFireAudio *)audio;
 - (void)reload;
 - (void)fileChanged;
 - (void)tick;
@@ -33,7 +43,7 @@ static NSString *noteFirmware(ProFireUnit *u) {
     return PFFirmwareText(v, u.model);
 }
 @implementation Follower { ProFireAudio *_audio; NSDictionary *_saved, *_seen; NSString *_stamp; id _listener; uint32_t _live[PFMixerSize]; BOOL _liveWaits; int _wait, _asked; BOOL _firmwareKnown; }
-- (instancetype)initWithUnit:(ProFireUnit *)u driver:(io_service_t)d { if ((self = [super init])) { _unit = u; _audio = [[ProFireAudio alloc] initWithDriver:d]; [self unmute]; [self reload]; [self listen]; } return self; }
+- (instancetype)initWithUnit:(ProFireUnit *)u audio:(ProFireAudio *)a { if ((self = [super init])) { _unit = u; _audio = a; [self unmute]; [self reload]; [self listen]; } return self; }
 /* A mute is for now, never for next time: it must not make a unit silent that has just been connected. */
 - (void)unmute { if ([PFReadSettings(settingsPath(_unit))[@"generalSettings"][PFMuteKey] intValue]) [self save:@{PFMuteKey: @0}]; }
 - (BOOL)save:(NSDictionary *)general {
@@ -84,7 +94,11 @@ static NSString *noteFirmware(ProFireUnit *u) {
 }
 @end
 
-@interface Agent : NSObject <NSApplicationDelegate> @end
+@interface Agent : NSObject <NSApplicationDelegate>
+#ifdef PF_TESTS
+@property EmulatedUnit *emulated; @property NSString *dump; @property BOOL playing;
+#endif
+@end
 @implementation Agent {
     NSMutableDictionary<NSNumber *, Follower *> *_units; NSTimer *_timer; IONotificationPortRef _port; io_iterator_t _found, _lost; dispatch_source_t _term; BOOL _quiet;
     NSTimer *_meters; NSString *_metersFor; NSTimeInterval _metersUntil, _metersFrom, _readingTime; int _readings; id<NSObject> _awake;
@@ -96,7 +110,7 @@ static NSNumber *idOf(io_service_t s) { uint64_t i = 0; IORegistryEntryGetRegist
 - (void)found:(io_iterator_t)it {
     for (io_service_t s; (s = IOIteratorNext(it)); IOObjectRelease(s)) {
         ProFireUnit *u = [[ProFireUnit alloc] initWithDriver:s]; if (!u) continue;
-        _units[idOf(s)] = [[Follower alloc] initWithUnit:u driver:s];
+        _units[idOf(s)] = [[Follower alloc] initWithUnit:u audio:[[ProFireAudio alloc] initWithDriver:s]];
         NSLog(@"%@ %llX connected, %@", u.name, u.guid, [NSFileManager.defaultManager fileExistsAtPath:settingsPath(u)] ? @"saved settings" : @"factory settings");
     }
 }
@@ -107,7 +121,8 @@ static NSNumber *idOf(io_service_t s) { uint64_t i = 0; IORegistryEntryGetRegist
 /* The panel shows the mixer: read its meters until it has not asked for 3 s. The unit keeps the highest peak since the last reading, so the first one is
    from before and is not shown. */
 - (void)metersWanted:(NSNotification *)n {
-    if (_quiet) return;
+    BOOL ours = NO; for (Follower *f in _units.allValues) if ([n.object isEqual:[NSString stringWithFormat:@"%llX", f.unit.guid]]) ours = YES;
+    if (_quiet || !ours) return;
     _metersUntil = NSProcessInfo.processInfo.systemUptime + 3; _metersFor = n.object; if (_meters) return;
     _readings = 0; _readingTime = 0; _metersFrom = NSProcessInfo.processInfo.systemUptime;
     _awake = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical reason:@"live meters"];      /* or macOS may stretch a background program's timers */
@@ -142,6 +157,15 @@ static NSNumber *idOf(io_service_t s) { uint64_t i = 0; IORegistryEntryGetRegist
     _port = IONotificationPortCreate(MACH_PORT_NULL);
     CFRunLoopAddSource(CFRunLoopGetMain(), IONotificationPortGetRunLoopSource(_port), kCFRunLoopCommonModes);
     void *me = (__bridge void *)self;
+#ifdef PF_TESTS
+    if (_emulated) {                                                    /* then it never looks at the real bus */
+        EmulatedUnit *u = _emulated; EmulatedAudio *a = [[EmulatedAudio alloc] initWithDriver:0]; a.unit = u; _units[@0] = [[Follower alloc] initWithUnit:u audio:a]; __block NSData *last;
+        [NSTimer scheduledTimerWithTimeInterval:0.05 repeats:YES block:^(NSTimer *t) { (void)t; if (self.playing) for (int i = 0; i < 256; i++) { double x = NSProcessInfo.processInfo.systemUptime, beat = fmod(x * (1 + (i & 3) * 0.5) + i * 0.37, 1); u->level[i] = i >> 4 == 0xf ? 0 : (uint16_t)(3000 * exp(-3.5 * beat) * (0.55 + 0.45 * sin(x * 0.7 + i))); }
+            NSMutableData *d = [NSMutableData dataWithBytes:u->ext length:sizeof u->ext]; [d appendBytes:u->low length:sizeof u->low];
+            const uint32_t n[4] = {(uint32_t)u.loaded, (uint32_t)u->stray, (uint32_t)u->routers, (uint32_t)u->streams}; [d appendBytes:n length:sizeof n]; if (![d isEqual:last]) { last = d; [d writeToFile:self.dump atomically:YES]; } }];
+        _timer = [NSTimer scheduledTimerWithTimeInterval:0.3 target:self selector:@selector(tick) userInfo:nil repeats:YES]; [self tick]; return;
+    }
+#endif
     IOServiceAddMatchingNotification(_port, kIOFirstMatchNotification, IOServiceMatching("com_m_audio_FWDICEAudioDevice"), found, me, &_found); [self found:_found];
     IOServiceAddMatchingNotification(_port, kIOTerminatedNotification, IOServiceMatching("com_m_audio_FWDICEAudioDevice"), lost, me, &_lost); [self lost:_lost];
     _timer = [NSTimer scheduledTimerWithTimeInterval:2 target:self selector:@selector(tick) userInfo:nil repeats:YES]; _timer.tolerance = 0.5;
@@ -172,7 +196,13 @@ int main(int argc, char **argv) {
         if (argc > 1 && !strcmp(argv[1], "--look")) return look(argc > 2 ? @(argv[2]) : nil);
         if (argc > 1 && !strcmp(argv[1], "--firmware")) return firmware();
         NSApplication *a = NSApplication.sharedApplication; a.activationPolicy = NSApplicationActivationPolicyProhibited;
-        static Agent *agent; agent = [Agent new]; a.delegate = agent; [a run];
+        static Agent *agent; agent = [Agent new];
+#ifdef PF_TESTS
+        if (argc < 4 || strcmp(argv[1], "--emulate")) { puts("a test build: --emulate 610|2626 FILE [--play]   (FILE: where it leaves the unit's memory; --play: levels that move)"); return 2; }
+        agent.emulated = [[EmulatedUnit alloc] initWithModel:atoi(argv[2]) == 610 ? PF610 : PF2626 moved:0]; agent.dump = @(argv[3]); agent.playing = argc > 4 && !strcmp(argv[4], "--play"); agent.emulated->listening = YES;
+        for (int i = 0; i < 256; i++) agent.emulated->level[i] = i >> 4 == 0xf ? 0 : (uint16_t)(200 + 100 * (i & 0xf));      /* every source its own level */
+#endif
+        a.delegate = agent; [a run];
     }
     return 0;
 }

@@ -1,4 +1,4 @@
-/* The Mixer tab: MXMixerControllerProFire2626 and all it holds, rebuilt from 1.1.4. Lengths are the nib's, through MXZ. */
+/* The Mixer tab of the 2626 (MXMixerControllerProFire2626), the five of the 610 (MX610MixerController) and all they hold, rebuilt from 1.1.4. Lengths are the nib's, through MXZ. */
 #import "Status.h"
 #import "Visor.h"
 #import "AuxMix.h"
@@ -188,12 +188,17 @@ static int Segment(double dB) { if (dB <= -64) return 0; return MAX(1, MIN(22, (
 @implementation MXChannelLabelTextFieldCell
 - (NSRect)middle:(NSRect)r { CGFloat h = ceil(self.font.ascender - self.font.descender) + 1; return NSMakeRect(r.origin.x + 1, r.origin.y + floor((r.size.height - h) / 2), r.size.width - 2, h); }
 - (NSRect)drawingRectForBounds:(NSRect)r { return [super drawingRectForBounds:[self middle:r]]; }
+/* Capitals and figures stand in the middle of the card (Bernardo, 2026-12-27). AppKit's own drawing put them near its lower edge. */
+- (void)drawInteriorWithFrame:(NSRect)r inView:(NSView *)v {
+    if ([v isKindOfClass:NSTextField.class] && ((NSTextField *)v).currentEditor) return;
+    CGFloat base = NSMidY(r) + self.font.capHeight / 2 * (v.isFlipped ? 1 : -1); [self.attributedStringValue drawWithRect:NSMakeRect(r.origin.x + 1, round(base * 2) / 2, r.size.width - 2, 0) options:0];
+}
 - (void)editWithFrame:(NSRect)r inView:(NSView *)v editor:(NSText *)t delegate:(id)d event:(NSEvent *)e { [super editWithFrame:[self middle:r] inView:v editor:t delegate:d event:e]; }
 - (void)selectWithFrame:(NSRect)r inView:(NSView *)v editor:(NSText *)t delegate:(id)d start:(NSInteger)s length:(NSInteger)n { [super selectWithFrame:[self middle:r] inView:v editor:t delegate:d start:s length:n]; }
 - (NSText *)setUpFieldEditorAttributes:(NSText *)t { t = [super setUpFieldEditorAttributes:t]; t.drawsBackground = YES; t.backgroundColor = NSColor.whiteColor; t.textColor = NSColor.blackColor; return t; }
 @end
 /* Click to type; Return or a click elsewhere keeps it, Escape or an empty name brings the old one back, Tab goes to the next. */
-@interface MXChannelLabelTextField : NSTextField @property (nonatomic, weak) MXChannelLabelTextField *next, *previous; @end
+@interface MXChannelLabelTextField : NSTextField @property (nonatomic, weak) MXChannelLabelTextField *next, *previous; - (void)edit; @end
 @implementation MXChannelLabelTextField { BOOL _open; NSString *_old; }
 - (BOOL)fixed { return NO; }
 - (void)awakeFromNib {
@@ -203,7 +208,8 @@ static int Segment(double dB) { if (dB <= -64) return 0; return MAX(1, MIN(22, (
 }
 - (BOOL)acceptsFirstResponder { return _open; }                      /* or the window would open the first name by itself */
 - (void)drawRect:(NSRect)d { [NSBezierPath drawElementGroupBackground:self.bounds cornerRadius:MXZ(4)]; [super drawRect:d]; }
-- (void)edit { if (self.fixed || self.currentEditor) return; _old = self.stringValue; _open = YES; [self.window makeFirstResponder:self]; [self selectText:nil]; _open = NO; }
+/* To type in it now. */
+- (void)edit { if (self.fixed || self.currentEditor || !self.isEnabled) return; _old = self.stringValue; _open = YES; [self.window makeFirstResponder:self]; [self selectText:nil]; _open = NO; }
 - (void)mouseDown:(NSEvent *)e { if (self.currentEditor) [super mouseDown:e]; else [self edit]; }
 - (BOOL)textShouldEndEditing:(NSText *)t { if (!t.string.length) t.string = _old ?: @""; return [super textShouldEndEditing:t]; }
 - (void)textDidEndEditing:(NSNotification *)n { [super textDidEndEditing:n]; self.needsDisplay = YES; }
@@ -233,26 +239,27 @@ static int Segment(double dB) { if (dB <= -64) return 0; return MAX(1, MIN(22, (
 - (void)setAuxRowCount:(int)n { _auxRowCount = n; self.needsDisplay = YES; }
 + (CGFloat)meterPanelBottom:(int)rows { return MXZ(RowsBottom + RowHeight * rows + (rows ? 7 : 14)); }
 + (CGFloat)meterBottom:(int)rows { return [self meterPanelBottom:rows] + floor((MXZ(125) - 22 * SegmentPitch()) / 2); }
-- (void)mark:(double)dB y:(CGFloat)y lines:(NSRect)box first:(BOOL)first {
+- (void)mark:(double)dB y:(CGFloat)y lines:(NSRect)box label:(CGFloat)right {      /* right: where the text ends; 0 for none */
     if (box.size.width) { [[NSColor whiteColorWithIntensity:0x65] set]; NSRectFill(NSMakeRect(box.origin.x, y, box.size.width, 1)); [[NSColor whiteColorWithIntensity:0x56] set]; NSRectFill(NSMakeRect(box.origin.x, y - 1, box.size.width, 1)); y -= 1; }
-    if (first) return;                                               /* the lowest line has no text, as in the manual's picture */
+    if (!right) return;
     NSString *s = [NSString stringWithFormat:@"%g dB", dB]; NSDictionary *a = @{NSFontAttributeName: NSFont.tinyThemeFont, NSForegroundColorAttributeName: NSColor.inertTextThemeColor};
-    NSSize z = [s sizeWithAttributes:a]; NSPoint p = NSMakePoint(round(MXZ(846) - z.width), y - MXZ(3));
-    if (box.size.width) { [NSColor.elementGroupBoxBackgroundThemeColor set]; NSRectFill(NSMakeRect(p.x - 1, y, ceil(z.width) + 2, 2)); }
+    NSSize z = [s sizeWithAttributes:a]; NSPoint p = NSMakePoint(round(right - z.width), y - MXZ(3));
+    if (box.size.width && NSMaxX(box) > p.x) { [NSColor.elementGroupBoxBackgroundThemeColor set]; NSRectFill(NSMakeRect(p.x - 1, y, ceil(z.width) + 2, 2)); }
     [s drawAtPoint:p withAttributes:a];
 }
+/* The lowest mark has no text, as in the manual's picture. */
+- (void)faderScale:(NSRect)lines from:(CGFloat)y labels:(CGFloat)right { CGFloat h = MXZ(104); for (int i = 0; i < 8; i++) [self mark:FaderMarks[i] y:y + round(h - h * log(fabs(FaderMarks[i]) + 1) / 4.1588831) lines:lines label:i ? right : 0]; }
+- (void)meterScaleFrom:(CGFloat)y labels:(CGFloat)right { CGFloat h = 22 * SegmentPitch() - 1; for (int i = 0; i < 7; i++) [self mark:MeterMarks[i] y:y + round(h - h * log(fabs(MeterMarks[i]) + 1) / 4.1588831) lines:NSZeroRect label:i ? right : 0]; }
+- (void)meterPanel:(NSRect)r { if (!_panel) _panel = [[MXThemeElement alloc] initWithBaseName:@"peaks-panel-background"]; [_panel drawVariant:@"base" inRect:r inView:self alpha:1]; }
 - (void)drawRect:(NSRect)d {
     NSRect box = NSMakeRect(MXZ(7), MXZ(30), self.bounds.size.width - MXZ(17), MXZ(156)), lines = NSInsetRect(box, MXZ(6), 0);
     if (NSIntersectsRect(d, box)) {
-        [NSBezierPath drawElementGroupBackground:box cornerRadius:MXZ(4)]; CGFloat h = MXZ(104);
-        for (int i = 0; i < 8; i++) [self mark:FaderMarks[i] y:MXZ(59) + round(h - h * log(fabs(FaderMarks[i]) + 1) / 4.1588831) lines:lines first:!i];
+        [NSBezierPath drawElementGroupBackground:box cornerRadius:MXZ(4)]; [self faderScale:lines from:MXZ(59) labels:MXZ(846)];
     }
     for (int i = 0; i < _auxRowCount; i++) { NSRect r = NSMakeRect(MXZ(7), MXZ(RowsBottom + RowHeight * i), MXZ(806), MXZ(41)); if (NSIntersectsRect(d, r)) [NSBezierPath drawElementGroupBackground:r cornerRadius:MXZ(18)]; }
     NSRect m = NSMakeRect(MXZ(7), [self.class meterPanelBottom:_auxRowCount], MXZ(928), MXZ(125));
     if (NSIntersectsRect(d, m)) {
-        if (!_panel) _panel = [[MXThemeElement alloc] initWithBaseName:@"peaks-panel-background"];
-        [_panel drawVariant:@"base" inRect:m inView:self alpha:1]; CGFloat y = [self.class meterBottom:_auxRowCount] - MXZ(4), h = 22 * SegmentPitch() - 1;
-        for (int i = 0; i < 7; i++) [self mark:MeterMarks[i] y:y + round(h - h * log(fabs(MeterMarks[i]) + 1) / 4.1588831) lines:NSZeroRect first:!i];
+        [self meterPanel:m]; [self meterScaleFrom:[self.class meterBottom:_auxRowCount] - MXZ(4) labels:MXZ(846)];
     }
 }
 /* An aux row's menu: a click on its name or between its knobs, or the right button anywhere on it. */
@@ -275,6 +282,37 @@ static int Segment(double dB) { if (dB <= -64) return 0; return MAX(1, MIN(22, (
 - (void)scrollWheel:(NSEvent *)e { MXLinkedSliderView *v = [self sliderNear:[self convertPoint:e.locationInWindow fromView:nil]]; if (v) [v scrollWheel:e]; else [super scrollWheel:e]; }
 @end
 
+/* The 610's: the inputs, the computer's returns and the output each in boxes of their own, with a heading. Lengths from 1.1.4 (0x29fe7). */
+enum { ControlsBottom = 25, ControlsTop = 285, ControlsHeight = 259 };       /* what the meters only view leaves out, and by how much the rest comes down */
+@interface MX610MixerBackgroundView : MXMixerBackgroundView
+@property (nonatomic) BOOL metersOnly, disabled;
+@end
+@implementation MX610MixerBackgroundView
++ (CGFloat)meterPanelBottom:(int)metersOnly { return MXZ(metersOnly ? 30 : 289); }
+- (void)setMetersOnly:(BOOL)on { _metersOnly = on; self.needsDisplay = YES; }
+- (void)setDisabled:(BOOL)on { _disabled = on; self.needsDisplay = YES; }
+- (void)heading:(NSString *)key from:(CGFloat)x to:(CGFloat)e y:(CGFloat)y {
+    NSDictionary *a = @{NSFontAttributeName: [NSFontManager.sharedFontManager convertFont:NSFont.primaryThemeFont toHaveTrait:NSBoldFontMask], NSForegroundColorAttributeName: _disabled ? NSColor.lightGrayColor : NSColor.controlTextThemeColor};
+    NSString *s = MXLocalized(key); [s drawAtPoint:NSMakePoint(round((x + e - [s sizeWithAttributes:a].width) / 2), y) withAttributes:a];
+}
+- (void)drawRect:(NSRect)d {
+    static const int left[] = {7, 277, 760}, width[] = {266, 446, 86}; CGFloat bottom = [self.class meterPanelBottom:_metersOnly], top = bottom + MXZ(130), right = MXZ(754);
+    for (int i = 0; i < 3; i++) {
+        CGFloat x = MXZ(left[i]), w = MXZ(left[i] + width[i]) - x; NSRect faders = NSMakeRect(x, MXZ(30), w, MXZ(159));
+        if (!_metersOnly) {
+            [NSBezierPath drawElementGroupBackground:faders cornerRadius:MXZ(4)]; [self faderScale:NSInsetRect(faders, MXZ(6), 0) from:MXZ(62) labels:i == 1 ? right : 0];
+            if (i < 2) [NSBezierPath drawElementGroupBackground:NSMakeRect(x, MXZ(241), w, MXZ(41)) cornerRadius:MXZ(18)];
+        }
+        [self meterPanel:NSMakeRect(x, bottom, w, MXZ(125))];
+    }
+    [self meterScaleFrom:[self.class meterBottom:_metersOnly] - MXZ(4) labels:right];
+    CGFloat x = MXZ(7), mid = MXZ(7 + 266 * 4 / 6.0), e = MXZ(7 + 266), y = top + MXZ(16);
+    /* the original has a dark and a light block here; a line like the panel's others instead (Bernardo, 2026-12-27) */
+    [NSColor.grooveHighlightThemeColor set]; NSRectFill(NSMakeRect(round(mid), top, 1, MXZ(31))); [NSColor.grooveShadowThemeColor set]; NSRectFill(NSMakeRect(round(mid) + 1, top, 1, MXZ(31)));
+    [self heading:@"Analog Inputs" from:x to:mid y:y]; [self heading:@"S/PDIF Inputs" from:mid to:e y:y]; [self heading:@"Software Returns" from:MXZ(277) to:MXZ(277 + 446) y:y];
+}
+@end
+
 /* One strip of the desk: a pair of channels, the column of names, or the mixer's output. */
 @interface MXCartridgeController : NSObject
 @property (nonatomic) NSDictionary *channelDictionary;
@@ -282,6 +320,7 @@ static int Segment(double dB) { if (dB <= -64) return 0; return MAX(1, MIN(22, (
 - (NSView *)view;
 - (void)connect:(NSMutableDictionary *)channel device:(id)generalSettings;
 - (void)showRows:(int)n;
+- (void)showMetersOnly:(BOOL)on;                                     /* the 610's */
 - (void)showVisors:(BOOL)on;                                         /* then showRows: */
 - (void)setSoloActive:(BOOL)any;
 - (void)markSources;
@@ -293,6 +332,7 @@ static int Segment(double dB) { if (dB <= -64) return 0; return MAX(1, MIN(22, (
     IBOutlet MXMenuButton *fInputSelectorL, *fInputSelectorR; IBOutlet NSButton *fMuteButtonL, *fMuteButtonR, *fSoloButtonL, *fSoloButtonR, *fExpandButton1, *fCollapseButton1; IBOutlet NSView *fDivider;
     IBOutlet MXAuxKnobView *fAux1L, *fAux2L, *fAux3L, *fAux4L, *fAux5L, *fAux6L, *fAux7L, *fAux1R, *fAux2R, *fAux3R, *fAux4R, *fAux5R, *fAux6R, *fAux7R;
     IBOutlet NSButton *fAuxRowMuteButton1, *fAuxRowMuteButton2, *fAuxRowMuteButton3, *fAuxRowMuteButton4, *fAuxRowMuteButton5, *fAuxRowMuteButton6, *fAuxRowMuteButton7;
+    IBOutlet NSTextField *fChannelStaticLabelL, *fChannelStaticLabelR, *fChannelPairStaticLabel, *fPanLabel, *fMuteLabel, *fLinkLabel, *fSoloLabel; IBOutlet NSObjectController *fMonitorSettings; IBOutlet MXPanKnobView *fPanKnobL, *fPanKnobR; IBOutlet NSButton *fLinkButton;      /* the 610's */
     IBOutlet NSTextField *fAuxLabel1, *fAuxLabel2, *fAuxLabel3, *fAuxLabel4, *fAuxLabel5, *fAuxLabel6, *fAuxLabel7;
     NSMutableDictionary *_channel; NSMapTable<NSView *, NSArray *> *_places, *_round;
 }
@@ -353,6 +393,16 @@ static int Segment(double dB) { if (dB <= -64) return 0; return MAX(1, MIN(22, (
         v.frame = f;
     }
 }
+- (void)showMetersOnly:(BOOL)on {
+    for (NSView *v in _places) {
+        double y = [[_places objectForKey:v][0] doubleValue], at = [[_places objectForKey:v][1] doubleValue]; NSRect f = v.frame;
+        if (y < ControlsBottom) continue;
+        if (y < ControlsTop) { v.hidden = on || (v == fDivider && self.shouldHideDivider); continue; }
+        f.origin.y = on ? at - MXZ(y) + MXZ(y - ControlsHeight) : at;
+        if ([v isKindOfClass:MXPeakMeterView.class]) { f.size.height = 22 * SegmentPitch(); f.origin.y = [MX610MixerBackgroundView meterBottom:on]; }
+        v.frame = f;
+    }
+}
 @end
 @interface MXChannelStripController : MXCartridgeController @end
 @implementation MXChannelStripController @end
@@ -361,26 +411,84 @@ static int Segment(double dB) { if (dB <= -64) return 0; return MAX(1, MIN(22, (
 @interface MXMasterCartridgeController : MXCartridgeController @end
 @implementation MXMasterCartridgeController @end
 
+/* The 610's. The names of its channels are in the general settings: a channel has the same one in all five mixers. */
+@interface MX610CartridgeController : MXCartridgeController @end
+@implementation MX610CartridgeController
+- (NSString *)number:(NSString *)side { return self.channelDictionary[side][@"number"]; }
+- (NSString *)type { return self.channelDictionary[@"left"][@"type"]; }
+- (BOOL)shouldHideDivider { return [super shouldHideDivider] && ![self.type isEqual:@"SPDIFIn"]; }
+- (void)name:(NSString *)outlet by:(NSString *)key { [[self part:outlet] bind:NSValueBinding toObject:[self part:@"fDeviceSettings"] withKeyPath:[@"selection.mixerLabel" stringByAppendingString:key] options:nil]; }
+- (void)write:(NSString *)text on:(NSString *)outlet { NSTextField *f = [self part:outlet]; [f unbind:NSValueBinding]; f.stringValue = text; }
+- (void)connect:(NSMutableDictionary *)channel device:(id)g {
+    [super connect:channel device:g]; if (!self.channelDictionary) return;
+    [[self part:@"fChannelConstants"] setContent:self.channelDictionary]; [self showNames];
+}
+- (void)showNames {
+    BOOL sides = [self.type isEqual:@"SPDIFIn"]; [self write:sides ? @"L" : [self number:@"left"] on:@"fChannelStaticLabelL"]; [self write:sides ? @"R" : [self number:@"right"] on:@"fChannelStaticLabelR"];
+    [self name:@"fChannelLabelL" by:[self.type stringByAppendingString:[self number:@"left"]]]; [self name:@"fChannelLabelR" by:[self.type stringByAppendingString:[self number:@"right"]]];
+}
+@end
+@interface MX610ChannelStripController : MX610CartridgeController @end
+@implementation MX610ChannelStripController @end
+@interface MX610LabelCartridgeController : MX610CartridgeController @end
+@implementation MX610LabelCartridgeController @end
+@interface MX610MasterCartridgeController : MX610CartridgeController @end
+@implementation MX610MasterCartridgeController
+- (void)showNames {
+    BOOL analog = [[self number:@"left"] intValue] < 9; [self write:MXLocalized(analog ? @"Analog Output" : @"S/PDIF Output") on:@"fChannelPairStaticLabel"]; NSTextField *f = [self part:@"fChannelPairStaticLabel"]; NSRect r = NSInsetRect(f.frame, -8, 0); r.origin.y -= 3; r.size.height += 3; f.frame = r;      /* today's font is a little wider, and its p was cut */
+    [self write:analog ? [self number:@"left"] : @"L" on:@"fChannelStaticLabelL"]; [self write:analog ? [self number:@"right"] : @"R" on:@"fChannelStaticLabelR"];
+    [self name:@"fChannelLabelL" by:[NSString stringWithFormat:@"%@%@%@", self.type, [self number:@"left"], [self number:@"right"]]];
+}
+@end
+
 #pragma mark Tab
 
-@interface MXMixerControllerProFire2626 : MXTabItemController @end
-@implementation MXMixerControllerProFire2626 {
+@interface MXMixerController : MXTabItemController <MXShowsPeaks> {
     IBOutlet MXMixerBackgroundView *fMixerBackgroundView; IBOutlet NSView *fCartridgesView; IBOutlet MXCartridgeController *fCartridgeInstance;
     NSMutableArray<MXCartridgeController *> *_strips; MXCartridgeController *_names, *_master; NSMutableArray *_keep; BOOL _ready;
 }
-- (NSString *)labelString { return @"Mixer"; }
-- (int)rows { return _ready ? MAX(1, MIN(AuxRows, [self setting:@"auxRowCount"])) : AuxRows; }
-- (BOOL)highRate { return [self setting:@"sampleRate"] > 96000; }
-- (int)visibleRows { return _ready && self.highRate ? 1 : self.rows; }   /* above 96 kHz the unit has one aux send */
-- (NSSize)idealSize { NSSize s = super.idealSize; s.height -= RowHeight * (AuxRows - self.visibleRows); return s; }
+@end
+@implementation MXMixerController
+- (void)setDevice:(MXDeviceModel *)d { [super setDevice:d]; _strips = [NSMutableArray array]; _keep = [NSMutableArray array]; }
+- (NSArray *)pairs { return [self.device mixer:self.mixerIndex][@"channelPairs"]; }
 - (MXCartridgeController *)load:(NSString *)key channel:(NSMutableDictionary *)c description:(NSDictionary *)d at:(CGFloat *)x {
     NSArray *top = nil; fCartridgeInstance = nil; NSNib *nib = [[NSNib alloc] initWithNibNamed:[self.device valueForKey:key] bundle:nil];
     if (![nib instantiateWithOwner:self topLevelObjects:&top] || !fCartridgeInstance) { NSLog(@"the %@ nib did not load", key); return nil; }
     MXCartridgeController *s = fCartridgeInstance; [_keep addObject:top]; CGFloat w = s.view.frame.size.width;
     [s enlarge]; s.channelDictionary = d; [s.view setFrameOrigin:NSMakePoint(MXZ(4 + *x) - MXZ(4), 0)]; [fCartridgesView addSubview:s.view]; [s connect:c device:fDeviceSettings.content]; *x += w; return s;
 }
+- (void)chainNames {
+    MXChannelLabelTextField *last = nil, *first = nil;
+    for (MXCartridgeController *s in _strips) for (NSString *side in @[@"L", @"R"]) { MXChannelLabelTextField *f = [s part:[@"fChannelLabel" stringByAppendingString:side]]; f.previous = last; last.next = f; last = f; if (!first) first = f; }
+    last.next = first; first.previous = last;
+}
+- (NSArray<MXCartridgeController *> *)all { return [_strips arrayByAddingObjectsFromArray:_names && _master ? @[_names, _master] : @[]]; }
+static BOOL OptionDown(void) { return (NSApp.currentEvent.modifierFlags & NSEventModifierFlagOption) != 0; }
+- (void)showSolo {
+    BOOL any = NO; for (NSDictionary *p in self.pairs) any |= [p[@"soloL"] boolValue] || [p[@"soloR"] boolValue];
+    for (MXCartridgeController *s in _strips) [s setSoloActive:any];
+}
+- (void)setAll:(NSArray *)keys to:(NSControlStateValue)v { if (OptionDown()) for (id p in self.pairs) for (NSString *k in keys) [p setValue:@(v != 0) forKey:k]; }
+- (IBAction)muteButtonClick:(NSButton *)b { [self setAll:@[@"muteL", @"muteR"] to:b.state]; }
+- (IBAction)soloButtonClick:(NSButton *)b { [self setAll:@[@"soloL", @"soloR"] to:b.state]; }
+- (IBAction)linkButtonClick:(NSButton *)b { [self setAll:@[@"link"] to:b.state]; }
+- (void)eachMeter:(void (^)(MXPeakMeterView *m, int channel))f { int n = 0; for (MXCartridgeController *s in _master ? [_strips arrayByAddingObject:_master] : _strips) for (int i = 1; i < 3; i++) f([s part:[NSString stringWithFormat:@"fPeakMeterView%d", i]], n++); }
+- (IBAction)clearPeakHolds:(id)from { BOOL all = OptionDown(); [self eachMeter:^(MXPeakMeterView *m, int c) { if (all || m == from) [m clearPeakHold]; }]; }
+- (void)setPeaks:(NSArray<NSNumber *> *)dB { NSTimeInterval now = NSProcessInfo.processInfo.systemUptime; [self eachMeter:^(MXPeakMeterView *m, int c) { if (c < (int)dB.count) [m setLevel:dB[c].doubleValue at:now]; }]; }
+/* For the offline test: one strip's control by its outlet's name. */
+- (id)testPart:(NSString *)outlet strip:(NSUInteger)i { return [i < _strips.count ? _strips[i] : _master part:outlet]; }
+@end
+
+/* The 2626's: sources to choose and up to seven aux rows. */
+@interface MXMixerControllerProFire2626 : MXMixerController @end
+@implementation MXMixerControllerProFire2626
+- (NSString *)labelString { return @"Mixer"; }
+- (int)rows { return _ready ? MAX(1, MIN(AuxRows, [self setting:@"auxRowCount"])) : AuxRows; }
+- (BOOL)highRate { return [self setting:@"sampleRate"] > 96000; }
+- (int)visibleRows { return _ready && self.highRate ? 1 : self.rows; }   /* above 96 kHz the unit has one aux send */
+- (NSSize)idealSize { NSSize s = super.idealSize; s.height -= RowHeight * (AuxRows - self.visibleRows); return s; }
 - (void)setDevice:(MXDeviceModel *)d {
-    [super setDevice:d]; _strips = [NSMutableArray array]; _keep = [NSMutableArray array]; CGFloat x = 0; __weak typeof(self) me = self;
+    [super setDevice:d]; CGFloat x = 0; __weak typeof(self) me = self;
     NSArray *pairs = [d.persistent valueForKeyPath:@"selection.channelPairs"], *about = [d valueForKey:@"channels"];
     for (NSUInteger i = 0; i < pairs.count; i++) {
         NSString *n = [NSString stringWithFormat:@"%lu", 2 * i + 1]; MXCartridgeController *s = [self load:@"nibNameForStereoChannelPair" channel:pairs[i] description:i < about.count ? about[i] : @{@"left": @{@"number": n}} at:&x]; if (!s) return;
@@ -389,9 +497,7 @@ static int Segment(double dB) { if (dB <= -64) return 0; return MAX(1, MIN(22, (
     }
     _names = [self load:@"nibNameForLabelCartridge" channel:nil description:nil at:&x];
     _master = [self load:@"nibNameForMasterMixCartridge" channel:[d.persistent valueForKeyPath:@"selection.masterMixPair"] description:@{@"left": @{@"number": @"MIXER OUT"}} at:&x];
-    MXChannelLabelTextField *last = nil, *first = nil;
-    for (MXCartridgeController *s in _strips) for (NSString *side in @[@"L", @"R"]) { MXChannelLabelTextField *f = [s part:[@"fChannelLabel" stringByAppendingString:side]]; f.previous = last; last.next = f; last = f; if (!first) first = f; }
-    last.next = first; first.previous = last; _ready = YES;
+    [self chainNames]; _ready = YES;
     fMixerBackgroundView.rowMenu = ^(int row) { return [me menuOfRow:row]; };
     [self observeSettings:@[@"auxRowCount"] context:@"rows"];
     [self observeSettings:@[@"sampleRate", @"opticalPortBMode", @"activeSoftwareReturns", @"activeInputsAnalog", @"activeInputsCoaxSPDIF", @"activeInputsOpticalPortA", @"activeInputsOpticalPortB"] context:@"sources"];
@@ -407,8 +513,6 @@ static int Segment(double dB) { if (dB <= -64) return 0; return MAX(1, MIN(22, (
     ((NSButton *)[_master part:@"fExpandButton1"]).enabled = !self.highRate && n < AuxRows; ((NSButton *)[_master part:@"fCollapseButton1"]).enabled = n > 1;
     if (self.sizeChanged) self.sizeChanged();
 }
-- (NSArray<MXCartridgeController *> *)all { return [_strips arrayByAddingObjectsFromArray:_names && _master ? @[_names, _master] : @[]]; }
-static BOOL OptionDown(void) { return (NSApp.currentEvent.modifierFlags & NSEventModifierFlagOption) != 0; }
 - (IBAction)collapseAuxRow:(id)s { int n = self.visibleRows; if (n > 1) [fDeviceSettings setValue:@(OptionDown() ? 1 : n - 1) forKeyPath:@"selection.auxRowCount"]; }
 - (IBAction)expandAuxRow:(id)s { int n = self.visibleRows; if (n < AuxRows && !self.highRate) [fDeviceSettings setValue:@(OptionDown() ? AuxRows : n + 1) forKeyPath:@"selection.auxRowCount"]; }
 
@@ -445,29 +549,103 @@ static NSDictionary *CopiedMix;
     for (MXCartridgeController *s in _strips) for (NSString *side in @[@"L", @"R"]) { MXMenuButton *b = [s part:[@"fInputSelector" stringByAppendingString:side]]; b.menu = [menu copy]; }
     for (MXCartridgeController *s in _strips) [s markSources];
 }
-- (void)showSolo {
-    BOOL any = NO; for (NSDictionary *p in [self.device.persistent valueForKeyPath:@"selection.channelPairs"]) any |= [p[@"soloL"] boolValue] || [p[@"soloR"] boolValue];
-    for (MXCartridgeController *s in _strips) [s setSoloActive:any];
-}
-- (void)setAll:(NSArray *)keys to:(NSControlStateValue)v { if (OptionDown()) for (id p in [self.device.persistent valueForKeyPath:@"selection.channelPairs"]) for (NSString *k in keys) [p setValue:@(v != 0) forKey:k]; }
-- (IBAction)muteButtonClick:(NSButton *)b { [self setAll:@[@"muteL", @"muteR"] to:b.state]; }
-- (IBAction)soloButtonClick:(NSButton *)b { [self setAll:@[@"soloL", @"soloR"] to:b.state]; }
-- (IBAction)linkButtonClick:(NSButton *)b { [self setAll:@[@"link"] to:b.state]; }
 - (IBAction)muteAuxRow:(NSButton *)b { if (OptionDown()) for (int i = 1; i <= AuxRows; i++) [fDeviceSettings setValue:@(b.state != 0) forKeyPath:[NSString stringWithFormat:@"selection.auxMute%d", i]]; }
-- (void)eachMeter:(void (^)(MXPeakMeterView *m, int channel))f { int n = 0; for (MXCartridgeController *s in _master ? [_strips arrayByAddingObject:_master] : _strips) for (int i = 1; i < 3; i++) f([s part:[NSString stringWithFormat:@"fPeakMeterView%d", i]], n++); }
-- (IBAction)clearPeakHolds:(id)from { BOOL all = OptionDown(); [self eachMeter:^(MXPeakMeterView *m, int c) { if (all || m == from) [m clearPeakHold]; }]; }
-- (void)setPeaks:(NSArray<NSNumber *> *)dB { NSTimeInterval now = NSProcessInfo.processInfo.systemUptime; [self eachMeter:^(MXPeakMeterView *m, int c) { if (c < (int)dB.count) [m setLevel:dB[c].doubleValue at:now]; }]; }
-/* For the offline test: one strip's control by its outlet's name. */
-- (id)testPart:(NSString *)outlet strip:(NSUInteger)i { return [i < _strips.count ? _strips[i] : _master part:outlet]; }
+@end
+
+/* The 610's: sixteen fixed channels to one pair of outputs. Its tab has a name of the user's. */
+@interface MXTabNameField : MXChannelLabelTextField @property (nonatomic, copy) void (^ended)(int step); @end      /* step: 1 or -1 after a Tab */
+@implementation MXTabNameField { int _step; BOOL _done, _opening; }
+- (void)edit { _opening = YES; [super edit]; _opening = NO; }           /* selecting the text ends the first editing and begins another */
+- (void)close { if (_done || _opening) return; _done = YES; dispatch_async(dispatch_get_main_queue(), ^{ [self unbind:NSValueBinding]; [self removeFromSuperview]; if (self.ended) self.ended(self->_step); self.ended = nil; }); }
+- (void)textDidEndEditing:(NSNotification *)n { [super textDidEndEditing:n]; [self close]; }
+- (BOOL)textView:(NSTextView *)t doCommandBySelector:(SEL)s {
+    if (s == @selector(insertTab:) || s == @selector(insertBacktab:)) { _step = s == @selector(insertTab:) ? 1 : -1; [self.window makeFirstResponder:nil]; return YES; }
+    BOOL y = [super textView:t doCommandBySelector:s]; if (s == @selector(cancelOperation:)) [self close]; return y;
+}
+@end
+
+static NSPasteboardType const MixerType = @"com.openaudio.dice.mixer";
+NSPasteboardName MXMixerPasteboard; static NSPasteboard *Board(void) { return MXMixerPasteboard ? [NSPasteboard pasteboardWithName:MXMixerPasteboard] : NSPasteboard.generalPasteboard; }
+@interface MX610MixerController : MXMixerController @end
+@implementation MX610MixerController { MXTabItem *_tab; NSMapTable<NSTextField *, NSColor *> *_inks; }
+- (NSMutableDictionary *)own { return [self.device mixer:self.mixerIndex][@"generalSettings"]; }
+- (NSString *)labelString { NSString *n = self.own[@"monitorName"]; return n.length ? n : self.tabKey; }
+- (NSString *)tabKey { return PFMixerName(self.mixerIndex); }
+- (BOOL)metersOnly { return _ready && [self setting:@"metersOnlyView"]; }
+- (NSSize)idealSize { NSSize s = super.idealSize; if (self.metersOnly) s.height -= ControlsHeight; return s; }
+- (BOOL)works { return PFMixerSlot(self.device.persistent.content[@"generalSettings"], PF610, self.mixerIndex, [self setting:@"sampleRate"]) >= 0; }
+- (NSTabViewItem *)makeTab {
+    __weak typeof(self) me = self; _tab = [[MXTabItem alloc] initWithIdentifier:self]; _tab.fixedWidth = 85; _tab.label = self.labelString; _tab.rename = ^{ [me rename]; }; [self showWorking]; return _tab;
+}
+- (void)rename {
+    MXTabView *t = (MXTabView *)_tab.tabView; NSRect r = [t labelRectForItem:_tab]; MXTabNameField *f = [[MXTabNameField alloc] initWithFrame:NSMakeRect(0, 0, 85, 21)]; [f awakeFromNib];
+    f.font = [NSFontManager.sharedFontManager convertFont:[NSFontManager.sharedFontManager convertFont:NSFont.primaryThemeFont toSize:MXZFont(12)] toHaveTrait:NSBoldFontMask];
+    f.frame = NSInsetRect(NSMakeRect(r.origin.x, MXZ(6), r.size.width, MXZ(21)), -3, 0); [f bind:NSValueBinding toObject:self.own withKeyPath:@"monitorName" options:nil];
+    __weak typeof(self) me = self; f.ended = ^(int step) { if (step) [me renameNext:step]; }; [t addSubview:f]; [f edit];
+}
+- (void)renameNext:(int)step {
+    NSArray *all = _tab.tabView.tabViewItems; NSInteger n = all.count, i = [all indexOfObject:_tab];
+    for (NSInteger k = 1; k <= n; k++) { MXTabItem *t = all[(i + step * k + n * n) % n]; if ([t isKindOfClass:MXTabItem.class] && t.rename) { t.rename(); return; } }
+}
+- (void)setDevice:(MXDeviceModel *)d {
+    [super setDevice:d]; CGFloat x = 0; __weak typeof(self) me = self; _inks = [NSMapTable strongToStrongObjectsMapTable];
+    NSDictionary *mixer = [d mixer:self.mixerIndex], *about = [d valueForKey:self.tabKey]; NSArray *pairs = mixer[@"channelPairs"], *channels = about[@"channels"];
+    for (NSUInteger i = 0; i < pairs.count && i < channels.count; i++) { MXCartridgeController *s = [self load:@"nibNameForStereoChannelPair" channel:pairs[i] description:channels[i] at:&x]; if (!s) return; s.soloChanged = ^{ [me showSolo]; }; [_strips addObject:s]; }
+    _names = [self load:@"nibNameForLabelCartridge" channel:nil description:nil at:&x]; _master = [self load:@"nibNameForMasterMixCartridge" channel:mixer[@"masterMixPair"] description:about[@"monitorOut"] at:&x];
+    [self chainNames]; _ready = YES; [self showSolo]; [self showMetersOnly];
+    [self observeSettings:@[@"metersOnlyView"] context:@"view"]; [self observeSettings:@[@"sampleRate", @"activeMixerAt192kHz1", @"activeMixerAt192kHz2"] context:@"works"]; [self.own addObserver:self forKeyPath:@"monitorName" options:0 context:(void *)@"name"];
+}
+- (void)observeValueForKeyPath:(NSString *)p ofObject:(id)o change:(NSDictionary *)c context:(void *)x {
+    NSString *what = (__bridge id)x; if ([what isEqual:@"view"]) [self showMetersOnly]; else if ([what isEqual:@"works"]) [self showWorking]; else _tab.label = self.labelString;
+}
+- (void)showMetersOnly {
+    BOOL only = self.metersOnly; for (MXCartridgeController *s in self.all) [s showMetersOnly:only];
+    for (NSView *v in @[fMixerBackgroundView, fCartridgesView]) [v setFrameSize:NSMakeSize(v.frame.size.width, MXZ(only ? 450 - ControlsHeight : 450))];
+    ((MX610MixerBackgroundView *)fMixerBackgroundView).metersOnly = only; if (self.sizeChanged) self.sizeChanged();
+}
+/* Above 96 kHz the unit has two mixers. The others stay in sight, gray; their outputs get the computer's channels directly. */
+- (void)showWorking {
+    BOOL on = self.works; _tab.disabledBecause = on ? nil : [NSString stringWithFormat:MXLocalized(@"MixerDisabledAt192kHzExcuse"), [self setting:@"sampleRate"] / 1000.0];
+    ((MX610MixerBackgroundView *)fMixerBackgroundView).disabled = !on; [self enable:on in:fCartridgesView];
+}
+- (void)enable:(BOOL)on in:(NSView *)v {
+    for (NSView *s in v.subviews) {
+        if ([s isKindOfClass:NSControl.class]) ((NSControl *)s).enabled = on;
+        if ([s isKindOfClass:NSTextField.class] && ![s.className containsString:@"Theme"]) { NSTextField *t = (id)s; if (![_inks objectForKey:t]) [_inks setObject:t.textColor ?: NSColor.whiteColor forKey:t]; t.textColor = on ? [_inks objectForKey:t] : NSColor.lightGrayColor; }
+        s.needsDisplay = YES; [self enable:on in:s];
+    }
+}
+- (void)setPeaks:(NSArray<NSNumber *> *)dB {                          /* the readings have room for 18 channels, as the 2626 has */
+    if (dB.count == PFShownMeters) { NSMutableArray *a = [dB mutableCopy]; [a removeObjectsInRange:NSMakeRange(16, 2)]; dB = a; } [super setPeaks:dB];
+}
+/* As the original: with no name being typed, the Edit menu copies and pastes the whole mixer; not its output and not its name. */
+- (void)copy:(id)x { NSPasteboard *p = Board(); NSData *d = [NSPropertyListSerialization dataWithPropertyList:self.pairs format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL]; if (!d) { NSBeep(); return; } [p clearContents]; [p setData:d forType:MixerType]; }
+- (NSArray *)copied {
+    NSData *d = [Board() dataForType:MixerType]; NSArray *a = d ? [NSPropertyListSerialization propertyListWithData:d options:0 format:NULL error:NULL] : nil;
+    if (![a isKindOfClass:NSArray.class] || a.count != self.pairs.count) return nil; for (id p in a) if (![p isKindOfClass:NSDictionary.class]) return nil; return a;
+}
+- (void)paste:(id)x {
+    NSArray *from = self.works ? self.copied : nil; if (!from) { NSBeep(); return; }
+    NSArray *to = self.pairs; for (NSUInteger i = 0; i < to.count; i++) {
+        [to[i] setValue:@0 forKey:@"link"];                          /* or one side would pull the other along */
+        for (NSString *k in @[@"levelL", @"levelR", @"panL", @"panR", @"muteL", @"muteR", @"soloL", @"soloR", @"link"]) if ([from[i][k] isKindOfClass:NSNumber.class]) [to[i] setValue:from[i][k] forKey:k];
+    }
+}
+- (BOOL)validateMenuItem:(NSMenuItem *)i {
+    BOOL copy = i.action == @selector(copy:); if (!copy && i.action != @selector(paste:)) return YES;
+    i.title = copy ? @"Copy Mixer Settings" : @"Paste Mixer Settings"; __weak NSMenuItem *item = i;
+    __block id end = [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { item.title = copy ? @"Copy" : @"Paste"; [NSNotificationCenter.defaultCenter removeObserver:end]; end = nil; }];
+    return copy || (self.works && self.copied);
+}
 @end
 
 void MXUpdateMeters(id windowController) {
-    MXPanelWindowController *w = windowController; MXMixerControllerProFire2626 *m = (id)w.tabView.selectedTabViewItem.identifier; static NSTimeInterval asked;
-    if (![m isKindOfClass:MXMixerControllerProFire2626.class] || !w.window.isVisible || !(w.window.occlusionState & NSWindowOcclusionStateVisible)) return;
+    MXPanelWindowController *w = windowController; MXMixerController *m = (id)w.tabView.selectedTabViewItem.identifier; static NSTimeInterval asked;
+    if (![m isKindOfClass:MXMixerController.class] || !w.window.isVisible || !(w.window.occlusionState & NSWindowOcclusionStateVisible)) return;
     uint64_t guid = [[w.deviceModel valueForKey:@"GUID"] unsignedLongLongValue]; NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
     if (now - asked > 1) { asked = now; PFTell(PFMetersWanted, [NSString stringWithFormat:@"%llX", guid]); }
-    uint16_t peak[PFMeters] = {0}; int dB[PFMeters]; NSMutableArray *all = [NSMutableArray array]; PFReadPeaks(guid, peak);      /* no news: they fall */
-    PFMeterLevels(peak, w.deviceModel.persistent.content, dB); for (int i = 0; i < PFMeters; i++) [all addObject:@(dB[i])];
+    uint16_t peak[PFMeters] = {0}; int dB[PFShownMeters]; NSMutableArray *all = [NSMutableArray array]; PFReadPeaks(guid, peak);      /* no news: they fall */
+    PFMeterLevels(peak, w.deviceModel.persistent.content, w.deviceModel.model, m.mixerIndex, dB); for (int i = 0; i < PFShownMeters; i++) [all addObject:@(dB[i])];
     [m setPeaks:all];
 }
 

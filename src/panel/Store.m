@@ -29,7 +29,8 @@ static NSDictionary *Step(NSDictionary *d, NSDictionary *known) {
 }
 static NSString *StepName(NSDictionary *step) {
     static NSArray<NSArray *> *names; if (!names) names = @[@[@"level", @"Level"], @[@"mute", @"Mute"], @[@"pan", @"Pan"], @[@"auxRow", @"Aux Rows"], @[@"aux", @"Aux Send"], @[@"label", @"Name"], @[@"link", @"Link"], @[@"mixerSource", @"Mixer Source"], @[@"outputRouting", @"Output Source"],
-        @[@"openAudioOutput", @"Output Source"], @[@"openAudioInput", @"DAW Input"], @[@"activeInputs", @"Active Inputs"], @[@"activeSoftware", @"Software Returns"], @[@"masterVolume", @"Volume Knob"], @[@"inputChannelOrdering", @"Channel Order"], @[@"opticalPortB", @"Optical Port B"], @[@"standalone", @"Standalone"]];
+        @[@"openAudioOutput", @"Output Source"], @[@"openAudioInput", @"DAW Input"], @[@"activeInputs", @"Active Inputs"], @[@"activeSoftware", @"Software Returns"], @[@"masterVolume", @"Volume Knob"], @[@"inputChannelOrdering", @"Channel Order"], @[@"opticalPortB", @"Optical Port B"], @[@"standalone", @"Standalone"],
+        @[@"mixerLabel", @"Name"], @[@"monitorName", @"Name"], @[@"activeMixer", @"Active Mixers"], @[@"metersOnly", @"Meters Only View"]];
     NSMutableSet *found = [NSMutableSet set]; for (NSString *p in step[@"paths"]) { NSString *n = @"Change"; for (NSArray *x in names) if ([p.lastPathComponent hasPrefix:x[0]]) { n = x[1]; break; } [found addObject:n]; }
     BOOL aux = YES, sends = NO; for (NSString *p in step[@"paths"]) { aux &= [p.lastPathComponent hasPrefix:@"aux"]; sends |= [p hasPrefix:@"/channelPairs"]; } if (aux && sends && [step[@"paths"] count] > 2) return @"Aux Mix";      /* a linked knob moves two */
     return !step ? nil : found.count == 1 ? found.anyObject : @"Several Changes";
@@ -64,7 +65,7 @@ static NSString *StepName(NSDictionary *step) {
     [NSRunLoop.mainRunLoop addTimer:t forMode:general ? NSDefaultRunLoopMode : NSRunLoopCommonModes]; if (general) _calm = t; else _live = t;
 }
 - (void)sendMixer:(NSTimer *)t {
-    [_send invalidate]; _send = nil; _sentAt = NSProcessInfo.processInfo.systemUptime; uint32_t q[PFMixerSize]; NSDictionary *s = _device.persistent.content; PFMakeMixer(s, PF2626, [s[@"generalSettings"][@"sampleRate"] intValue], q);
+    [_send invalidate]; _send = nil; _sentAt = NSProcessInfo.processInfo.systemUptime; uint32_t q[PFMixerSize]; NSDictionary *s = _device.persistent.content; PFMakeMixer(s, _device.model, [s[@"generalSettings"][@"sampleRate"] intValue], q);
     _direct = PFSendMixer([[_device valueForKey:@"GUID"] unsignedLongLongValue], q);
 }
 - (void)save:(NSTimer *)t {
@@ -141,14 +142,14 @@ int MXTestStore(id controller) {
         if ([[d.persistent valueForKeyPath:[@"selection.generalSettings." stringByAppendingString:k]] intValue] == tag) tag = 1;
         [b.menu performActionForItemAtIndex:[b indexOfItemWithTag:tag]]; wait(0.3); is(menus[i].outlet, [general(k) intValue] == tag);
     }
-    PFRouting t = PFMakeRouting(PFMergeSettings([d valueForKey:@"factorySettings"], PFReadSettings(file)), PF2626, 44100); uint32_t out1 = 0; for (uint32_t i = 0; i < t.count; i++) if ((t.route[i] & 0xff) == 0x50) out1 = t.route[i] >> 8;
+    PFRouting t = PFMakeRouting(PFMergeSettings([d valueForKey:@"factorySettings"], PFReadSettings(file)), d.model, 44100); uint32_t out1 = 0; for (uint32_t i = 0; i < t.count; i++) if ((t.route[i] & 0xff) == 0x50) out1 = t.route[i] >> 8;
     is("Mixer Out or its stand-in reaches analog out 1 in the unit's table", out1 == 0x20 || out1 == 0x50);
     is("the file holds only what was changed", [PFReadSettings(file) count] == 1 && [PFReadSettings(file)[@"generalSettings"] count] == 14);
     NSButton *analog = [router valueForKey:@"fActiveInputAnalog"]; [analog performClick:nil]; wait(0.3); is("an input switched off", general(@"activeInputsAnalog") && ![general(@"activeInputsAnalog") boolValue]); [analog performClick:nil]; wait(0.3); is("and on", [general(@"activeInputsAnalog") boolValue]);
     id blocks = [router valueForKey:@"fChannelReorderingView"]; NSMutableArray *views = [blocks valueForKey:@"_blocks"]; [views exchangeObjectAtIndex:0 withObjectAtIndex:1]; [blocks tile:YES]; wait(0.3); is("the order of the blocks", [general(@"inputChannelOrdering") isEqual:(@[@1, @0, @2, @3])]);
 
     MXTabItemController *mixer = w.tabView.tabViewItems.firstObject.identifier; [w.tabView selectTabViewItemAtIndex:0]; MXMenuButton *source = [(id)mixer testPart:@"fInputSelectorL" strip:4];
-    [source.menu performActionForItemAtIndex:[source indexOfItemWithTag:33]]; wait(0.3); is("a mixer source, without the mouse", [PFReadSettings(file)[@"channelPairs"][4][@"mixerSourceL"] intValue] == 33);
+    [source.menu performActionForItemAtIndex:[source indexOfItemWithTag:33]]; for (int i = 0; i < 10 && [PFReadSettings(file)[@"channelPairs"][4][@"mixerSourceL"] intValue] != 33; i++) wait(0.2); is("a mixer source, without the mouse", [PFReadSettings(file)[@"channelPairs"][4][@"mixerSourceL"] intValue] == 33);
     NSTabViewItem *settings = w.tabView.tabViewItems[2]; [w.tabView selectTabViewItem:settings]; NSTextField *(^notLocked)(void) = ^NSTextField *{ NSMutableArray *v = [NSMutableArray arrayWithObject:settings.view]; for (NSUInteger i = 0; i < v.count; i++) { NSDictionary *b = [v[i] infoForBinding:NSHiddenBinding]; if ([b[NSObservedKeyPathKey] hasSuffix:@"syncLocked"]) return v[i]; [v addObjectsFromArray:[v[i] subviews]]; } return nil; };
     is("no lock warning", notLocked() && notLocked().hidden); d.syncLocked = NO; is("a lock warning", !notLocked().hidden); d.syncLocked = YES; is("gone again", notLocked().hidden); [w.tabView selectTabViewItemAtIndex:0];
     uint16_t peak[PFMeters]; for (int i = 0; i < PFMeters; i++) peak[i] = 4095; NSInteger level = w.window.level; w.window.level = NSStatusWindowLevel; [w.window orderFrontRegardless];      /* meters rest in a covered window, and the user's may cover this one */

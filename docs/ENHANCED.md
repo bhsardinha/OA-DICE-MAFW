@@ -1,6 +1,6 @@
 # The Enhanced panel
 
-The control panel opens with the original's look. **Window › Panel Style › Enhanced**, also in the menu bar icon's menu, adds the router matrix and the mixer's source displays. Switch back at any time: your routes stay.
+For the ProFire 2626. The control panel opens with the original's look. **Window › Panel Style › Enhanced**, also in the menu bar icon's menu, adds the router matrix and the mixer's source displays. Switch back at any time: your routes stay.
 
 ## The router matrix
 

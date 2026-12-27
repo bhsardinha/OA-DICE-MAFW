@@ -105,29 +105,44 @@ static NSMenuItem *Add(NSMenu *m, NSString *title, id target, SEL action, id wha
 static NSMenu *Sub(NSMenu *m, NSString *title) { NSMenu *s = [NSMenu new]; s.autoenablesItems = NO; [m addItemWithTitle:title action:NULL keyEquivalent:@""].submenu = s; return s; }
 - (NSString *)rateText { return [[NSValueTransformer valueTransformerForName:@"DisplayNameForSampleRate"] transformedValue:@([self setting:@"sampleRate"])]; }
 
+/* The 610's five mixers, each with its fader and its mute. Its outputs have no sources to choose. */
+- (void)addMixersTo:(NSMenu *)m {
+    MXDeviceModel *d = _owner.deviceModel;
+    for (int i = 0; i < PF610Mixers; i++) {
+        NSDictionary *mixer = [d mixer:i]; NSMutableDictionary *master = mixer[@"masterMixPair"]; NSString *name = mixer[@"generalSettings"][@"monitorName"]; BOOL on = PFMixerSlot(self.general, PF610, i, [self setting:@"sampleRate"]) >= 0;
+        NSMenuItem *fader = [NSMenuItem new]; fader.view = [[MXMenuFader alloc] initWithTitle:name pair:master note:on ? nil : @"off above 96 kHz"]; [m addItem:fader];
+        Add(m, [@"Mute " stringByAppendingString:name], self, @selector(toggleMixer:), master, [master[@"muteL"] boolValue] && [master[@"muteR"] boolValue]).enabled = on;
+    }
+}
+- (void)addMixerAndOutputsTo:(NSMenu *)m rate:(int)rate {
+    MXDeviceModel *d = _owner.deviceModel;
+    BOOL spdif = [self setting:@"opticalPortBMode"] != 0, mixer = NO; NSMutableArray *outs = [NSMutableArray array];
+    void (^out)(NSString *, int) = ^(NSString *name, int pair) { [outs addObject:@[name, @(pair)]]; };
+    for (int i = 0; i < 4; i++) out([NSString stringWithFormat:@"Analog %d/%d", 2 * i + 1, 2 * i + 2], 1 + i);
+    out(@"S/PDIF Coax", 13); if (spdif) out(@"S/PDIF Port B", 14);
+    int adat = rate <= 48000 ? 4 : rate <= 96000 ? 2 : 1;
+    for (int p = 0; p < (spdif ? 1 : 2); p++) for (int i = 0; i < adat; i++) out([NSString stringWithFormat:@"ADAT %@ %d/%d", p ? @"B" : @"A", 2 * i + 1, 2 * i + 2], 5 + 4 * p + i);
+    for (NSArray *o in outs) for (int c = 2 * [o[1] intValue] - 1, e = c + 1; c <= e; c++) if (([d sourceIn:MXRouteOutputs channel:c] + 1) / 2 == MixerOut) mixer = YES;
+    NSMutableDictionary *master = [d.persistent.content valueForKey:@"masterMixPair"]; NSMenuItem *fader = [NSMenuItem new];
+    fader.view = [[MXMenuFader alloc] initWithTitle:@"Mixer Out" pair:master note:mixer ? nil : @"not on any output"]; [m addItem:fader];
+    NSMenuItem *mute = Add(m, @"Mute Mixer Out", self, @selector(toggleMixer:), master, [master[@"muteL"] boolValue] && [master[@"muteR"] boolValue]); mute.enabled = mixer;
+    NSMenu *routes = Sub(m, @"Output Sources");
+    for (NSArray *o in outs) {
+        BOOL custom = [d outputPairIsCustom:[o[1] intValue]]; int now = custom ? -1 : [self setting:[NSString stringWithFormat:@"outputRoutingPair%@", o[1]]]; NSMenu *s = [d sourcesMenuWithTarget:self action:@selector(route:)]; NSString *source = custom ? @"Custom" : [s itemWithTag:now].title;
+        for (NSMenuItem *i in s.itemArray) { i.representedObject = o[1]; i.state = i.tag == now && !i.isSeparatorItem; }
+        [routes addItemWithTitle:[NSString stringWithFormat:@"%@:  %@%@", o[0], source, custom || [d isValidMixPointPair:now] ? @"" : @" (off)"] action:NULL keyEquivalent:@""].submenu = s;
+    }
+}
+
 - (void)menuNeedsUpdate:(NSMenu *)m {
     for (NSMenuItem *i in m.itemArray) if (i.submenu) i.submenu = nil;   /* the presets' menu is used again, and may hang in one place only */
     [m removeAllItems]; MXDeviceModel *d = _owner.deviceModel; Add(m, @"Open Panel", self, @selector(openPanel:), nil, NO);
     if (d) {
-        for (NSString *tab in @[@"Mixer", @"Router", @"Settings"]) Add(m, tab, self, @selector(openPanel:), tab, NO).indentationLevel = 1;
+        BOOL six = d.model == PF610; if (six) for (int i = 0; i < PF610Mixers; i++) Add(m, [d mixer:i][@"generalSettings"][@"monitorName"], self, @selector(openPanel:), PFMixerName(i), NO).indentationLevel = 1;
+        for (NSString *tab in six ? @[@"Settings"] : @[@"Mixer", @"Router", @"Settings"]) Add(m, tab, self, @selector(openPanel:), tab, NO).indentationLevel = 1;
         [m addItem:NSMenuItem.separatorItem]; [d validateMixPoints];
         Add(m, @"Mute All Outputs", self, @selector(toggle:), PFMuteKey, [self setting:PFMuteKey] != 0);
-        BOOL spdif = [self setting:@"opticalPortBMode"] != 0, mixer = NO; int rate = [self setting:@"sampleRate"]; NSMutableArray *outs = [NSMutableArray array];
-        void (^out)(NSString *, int) = ^(NSString *name, int pair) { [outs addObject:@[name, @(pair)]]; };
-        for (int i = 0; i < 4; i++) out([NSString stringWithFormat:@"Analog %d/%d", 2 * i + 1, 2 * i + 2], 1 + i);
-        out(@"S/PDIF Coax", 13); if (spdif) out(@"S/PDIF Port B", 14);
-        int adat = rate <= 48000 ? 4 : rate <= 96000 ? 2 : 1;
-        for (int p = 0; p < (spdif ? 1 : 2); p++) for (int i = 0; i < adat; i++) out([NSString stringWithFormat:@"ADAT %@ %d/%d", p ? @"B" : @"A", 2 * i + 1, 2 * i + 2], 5 + 4 * p + i);
-        for (NSArray *o in outs) for (int c = 2 * [o[1] intValue] - 1, e = c + 1; c <= e; c++) if (([d sourceIn:MXRouteOutputs channel:c] + 1) / 2 == MixerOut) mixer = YES;
-        NSMutableDictionary *master = [d.persistent.content valueForKey:@"masterMixPair"]; NSMenuItem *fader = [NSMenuItem new];
-        fader.view = [[MXMenuFader alloc] initWithTitle:@"Mixer Out" pair:master note:mixer ? nil : @"not on any output"]; [m addItem:fader];
-        NSMenuItem *mute = Add(m, @"Mute Mixer Out", self, @selector(toggleMixer), nil, [master[@"muteL"] boolValue] && [master[@"muteR"] boolValue]); mute.enabled = mixer;
-        NSMenu *routes = Sub(m, @"Output Sources");
-        for (NSArray *o in outs) {
-            BOOL custom = [d outputPairIsCustom:[o[1] intValue]]; int now = custom ? -1 : [self setting:[NSString stringWithFormat:@"outputRoutingPair%@", o[1]]]; NSMenu *s = [d sourcesMenuWithTarget:self action:@selector(route:)]; NSString *source = custom ? @"Custom" : [s itemWithTag:now].title;
-            for (NSMenuItem *i in s.itemArray) { i.representedObject = o[1]; i.state = i.tag == now && !i.isSeparatorItem; }
-            [routes addItemWithTitle:[NSString stringWithFormat:@"%@:  %@%@", o[0], source, custom || [d isValidMixPointPair:now] ? @"" : @" (off)"] action:NULL keyEquivalent:@""].submenu = s;
-        }
+        int rate = [self setting:@"sampleRate"]; if (d.model == PF610) [self addMixersTo:m]; else [self addMixerAndOutputsTo:m rate:rate];
         if (_owner.presetsMenu) [m addItemWithTitle:@"Presets" action:NULL keyEquivalent:@""].submenu = _owner.presetsMenu;
         [m addItem:NSMenuItem.separatorItem]; NSDictionary *clock = [d valueForKey:@"clock"]; NSMenu *sync = Sub(m, @"Sync Source"), *rates = Sub(m, @"Sample Rate"); BOOL internal = [self setting:@"syncSource"] == ClockInternal;
         for (NSDictionary *c in clock[@"clockSources"]) Add(sync, c[@"name"], self, @selector(sync:), c[@"ID"], [c[@"ID"] intValue] == [self setting:@"syncSource"]);
@@ -135,7 +150,7 @@ static NSMenu *Sub(NSMenu *m, NSString *title) { NSMenu *s = [NSMenu new]; s.aut
         if (!internal) { [rates addItem:NSMenuItem.separatorItem]; Add(rates, @"Set by the external clock", nil, NULL, nil, NO); }
     }
     Add(m, @"Audio MIDI Setup", self, @selector(openAudioMIDISetup), nil, NO); [m addItem:NSMenuItem.separatorItem];
-    NSMenu *style = Sub(m, @"Panel Style"); Add(style, @"Original", self, @selector(style:), @NO, !MXPrefs.enhanced); Add(style, @"Enhanced", self, @selector(style:), @YES, MXPrefs.enhanced);
+    BOOL one = d.model == PF610, better = MXPrefs.enhanced && !one; NSMenu *style = Sub(m, @"Panel Style"); Add(style, @"Original", self, @selector(style:), @NO, !better).enabled = !one; Add(style, @"Enhanced", self, @selector(style:), @YES, better).enabled = !one;      /* the 610 has the original's look only */
     NSMenu *show = Sub(m, @"Show Panel In"); Add(show, @"Dock", self, @selector(toggleDock), nil, MXPrefs.showInDock); Add(show, @"Menu Bar", self, @selector(toggleMenuBar), nil, MXPrefs.showInMenuBar);
     Add(m, @"Launch at Login", self, @selector(toggleLogin), nil, MXPrefs.launchAtLogin); [m addItem:NSMenuItem.separatorItem];
     NSString *line; NSDictionary *s = self.state;
@@ -147,7 +162,7 @@ static NSMenu *Sub(NSMenu *m, NSString *title) { NSMenu *s = [NSMenu new]; s.aut
 
 - (void)openPanel:(NSMenuItem *)i { [_owner openPanelAtTab:i.representedObject]; }
 - (void)toggle:(NSMenuItem *)i { [self set:i.representedObject to:@(![self setting:i.representedObject])]; }
-- (void)toggleMixer { NSMutableDictionary *p = [_owner.deviceModel.persistent.content valueForKey:@"masterMixPair"]; BOOL on = !([p[@"muteL"] boolValue] && [p[@"muteR"] boolValue]); [p setValue:@(on) forKey:@"muteL"]; [p setValue:@(on) forKey:@"muteR"]; }
+- (void)toggleMixer:(NSMenuItem *)i { NSMutableDictionary *p = i.representedObject; BOOL on = !([p[@"muteL"] boolValue] && [p[@"muteR"] boolValue]); [p setValue:@(on) forKey:@"muteL"]; [p setValue:@(on) forKey:@"muteR"]; }
 - (void)route:(NSMenuItem *)i { [_owner.deviceModel setSourcePair:(int)i.tag ofOutputPair:[i.representedObject intValue]]; [self refresh]; }
 - (void)style:(NSMenuItem *)i { MXPrefs.enhanced = [i.representedObject boolValue]; }
 - (void)sync:(NSMenuItem *)i { [self set:@"syncSource" to:i.representedObject]; }

@@ -2,22 +2,24 @@
 #import "../agent/ProFireModel.h"
 #import "../agent/ProFireSettings.h"
 
+/* Ours are for the 2626: they set its router. */
 NSArray<NSDictionary *> *MXPresets(void) { static NSArray *all; if (!all) all = [NSArray arrayWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"Presets" ofType:@"plist"]] ?: @[]; return all; }
 static NSString *BackupFile(MXDeviceModel *d) { return PFSupportFile([NSString stringWithFormat:@"Before preset %llX.plist", [[d valueForKey:@"GUID"] unsignedLongLongValue]]); }
 /* A preset that knows nothing of the mono routes means: none. Otherwise those of before would stay. */
-static NSDictionary *Whole(NSDictionary *s) { return s[@"generalSettings"] ? PFMergeSettings(@{@"generalSettings": PFMonoDefaults()}, s) : s; }
-static BOOL IsActive(NSDictionary *settings, MXDeviceModel *d) { return !PFDifference(d.persistent.content, Whole(settings)); }
+static NSDictionary *Whole(NSDictionary *s, MXDeviceModel *d) { return s[@"generalSettings"] && d.model == PF2626 ? PFMergeSettings(@{@"generalSettings": PFMonoDefaults()}, s) : s; }
+static BOOL IsActive(NSDictionary *settings, MXDeviceModel *d) { return !PFDifference(d.persistent.content, Whole(settings, d)); }
 
 /* What the user should know before the sound changes. */
 static NSString *Warnings(NSDictionary *settings, MXDeviceModel *d) {
-    NSDictionary *old = d.persistent.content, *g = old[@"generalSettings"], *now = PFMergeSettings(old, Whole(settings)), *n = now[@"generalSettings"]; NSMutableArray *w = [NSMutableArray array], *full = [NSMutableArray array];
+    NSDictionary *old = d.persistent.content, *g = old[@"generalSettings"], *now = PFMergeSettings(old, Whole(settings, d)), *n = now[@"generalSettings"]; NSMutableArray *w = [NSMutableArray array], *full = [NSMutableArray array];
     NSArray *keys = @[@"1_2", @"3_4", @"5_6", @"7_8"];
     for (NSString *k in keys) if (![n[[@"masterVolumeKnobAnalogOut" stringByAppendingString:k]] boolValue]) [full addObject:[k stringByReplacingOccurrencesOfString:@"_" withString:@"/"]];
     if (full.count) [w addObject:[NSString stringWithFormat:@"Analog Out %@ will play at full level, whatever the volume knob says. Turn down what is connected there.", [full componentsJoinedByString:@", "]]];
-    PFRouting a = PFMakeRouting(old, PF2626, [g[@"sampleRate"] intValue]), b = PFMakeRouting(now, PF2626, [n[@"sampleRate"] intValue]);
+    PFRouting a = PFMakeRouting(old, d.model, [g[@"sampleRate"] intValue]), b = PFMakeRouting(now, d.model, [n[@"sampleRate"] intValue]);
     int in = a.in[0] + a.in[1], out = a.out[0] + a.out[1], in2 = b.in[0] + b.in[1], out2 = b.out[0] + b.out[1];
     if (in != in2 || out != out2) [w addObject:[NSString stringWithFormat:@"The Mac will see %d inputs and %d outputs instead of %d and %d. Quit the DAW first.", in2, out2, in, out]];
     if (![g[@"sampleRate"] isEqual:n[@"sampleRate"]] || ![g[@"syncSource"] isEqual:n[@"syncSource"]]) [w addObject:[NSString stringWithFormat:@"The clock changes to %@, %@ kHz.", [n[@"syncSource"] intValue] == 12 ? @"Internal" : @"an external source", @([n[@"sampleRate"] intValue] / 1000.0)]];
+    if (settings[PFMixerName(0)]) [w addObject:@"The five mixers get new names and levels."];
     if (settings[@"channelPairs"]) [w addObject:@"The Mixer tab gets new sources, names and levels."];
     return [w componentsJoinedByString:@"\n\n"];
 }
@@ -31,7 +33,7 @@ static void Lay(NSDictionary *d, id into) {
 }
 static BOOL Load(NSDictionary *settings, MXDeviceModel *d) {
     if (![d.persistent.content writeToFile:BackupFile(d) atomically:YES]) return NO;       /* no way back, no change */
-    Lay(Whole(settings), d.persistent.content); return YES;
+    Lay(Whole(settings, d), d.persistent.content); return YES;
 }
 static NSDictionary *Backup(MXDeviceModel *d) {
     NSMutableDictionary *b = [PFReadSettings(BackupFile(d)) mutableCopy]; if (!b) return nil;
@@ -39,13 +41,13 @@ static NSDictionary *Backup(MXDeviceModel *d) {
 }
 
 /* The user's presets hold every setting of the three tabs, in the format of the settings file, which is also the original panel's. */
-static NSString *Folder(void) { NSString *f = PFSupportFile(@"Presets"); [NSFileManager.defaultManager createDirectoryAtPath:f withIntermediateDirectories:YES attributes:nil error:NULL]; return f; }
+static NSString *Folder(MXDeviceModel *d) { NSString *f = PFSupportFile(d.model == PF610 ? @"Presets/ProFire 610" : @"Presets"); [NSFileManager.defaultManager createDirectoryAtPath:f withIntermediateDirectories:YES attributes:nil error:NULL]; return f; }
 NSArray<NSString *> *MXFilesIn(NSString *folder) {
     NSMutableArray *n = [NSMutableArray array]; for (NSString *f in [NSFileManager.defaultManager contentsOfDirectoryAtPath:folder error:NULL]) if ([f.pathExtension isEqual:@"plist"] && ![f hasPrefix:@"."]) [n addObject:f.stringByDeletingPathExtension];
     return [n sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
 }
-static NSArray<NSString *> *OwnNames(void) { return MXFilesIn(Folder()); }
-static NSString *OwnFile(NSString *name) { return [Folder() stringByAppendingFormat:@"/%@.plist", name]; }
+static NSArray<NSString *> *OwnNames(MXDeviceModel *d) { return MXFilesIn(Folder(d)); }
+static NSString *OwnFile(NSString *name, MXDeviceModel *d) { return [Folder(d) stringByAppendingFormat:@"/%@.plist", name]; }
 static NSString *CleanName(NSString *s) {                             /* what can be a file's name; nil if nothing is left */
     s = [[s componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/:\n"]] componentsJoinedByString:@"-"]; s = [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
     while ([s hasPrefix:@"."]) s = [s substringFromIndex:1]; return s.length ? [s substringToIndex:MIN(s.length, 80)] : nil;
@@ -63,8 +65,10 @@ static id Known(id known, id v) {
     }
     Class kind = [known isKindOfClass:NSNumber.class] ? NSNumber.class : NSString.class; return [v isKindOfClass:kind] ? v : nil;
 }
-static NSDictionary *FromFile(NSString *path, MXDeviceModel *d) { NSDictionary *f = PFReadSettings(path); f = f ? Known([d valueForKey:@"factorySettings"], f) : nil; return [f[@"generalSettings"] count] ? f : nil; }
-static BOOL SaveOwn(NSString *name, MXDeviceModel *d) { NSDictionary *s = Known([d valueForKey:@"factorySettings"], d.persistent.content); return [s writeToFile:OwnFile(name) atomically:YES]; }      /* the mute is not in it */
+/* Both interfaces share names such as sampleRate, so a file is known by what only one of them has. */
+static BOOL IsForOther(NSDictionary *f, MXDeviceModel *d) { NSDictionary *g = [f[@"generalSettings"] isKindOfClass:NSDictionary.class] ? f[@"generalSettings"] : @{}; return d.model == PF610 ? f[@"channelPairs"] || g[@"auxRowCount"] || g[@"activeInputsAnalog"] : f[PFMixerName(0)] || g[@"activeMixerAt192kHz1"]; }
+static NSDictionary *FromFile(NSString *path, MXDeviceModel *d) { NSDictionary *f = PFReadSettings(path); f = f && !IsForOther(f, d) ? Known([d valueForKey:@"factorySettings"], f) : nil; return [f[@"generalSettings"] count] ? f : nil; }
+static BOOL SaveOwn(NSString *name, MXDeviceModel *d) { NSDictionary *s = Known([d valueForKey:@"factorySettings"], d.persistent.content); return [s writeToFile:OwnFile(name, d) atomically:YES]; }      /* the mute is not in it */
 static NSDictionary *Factory(MXDeviceModel *d) { return PFMergeSettings([d valueForKey:@"factorySettings"], @{@"generalSettings": @{PFMuteKey: @0}}); }
 
 NSString *MXAskForName(NSString *title, NSString *text, NSString *kind, NSString *folder) {
@@ -83,13 +87,15 @@ NSString *MXAskForName(NSString *title, NSString *text, NSString *kind, NSString
 - (NSMenuItem *)add:(NSString *)t action:(SEL)a what:(id)w { NSMenuItem *i = [_menu addItemWithTitle:t action:a keyEquivalent:@""]; i.target = self; i.representedObject = w; return i; }
 - (void)menuNeedsUpdate:(NSMenu *)m {
     [m removeAllItems]; MXDeviceModel *d = _window().deviceModel; NSDictionary *b = d ? Backup(d) : nil;
-    for (NSDictionary *p in MXPresets()) { NSMenuItem *i = [self add:p[@"name"] action:@selector(load:) what:p]; i.enabled = d != nil; i.state = d && IsActive(p[@"settings"], d); i.toolTip = p[@"summary"]; }
-    NSArray *own = OwnNames(); if (own.count) [m addItem:NSMenuItem.separatorItem];
-    for (NSString *name in own) { NSDictionary *s = d ? FromFile(OwnFile(name), d) : nil; NSMenuItem *i = [self add:name action:@selector(load:) what:@{@"name": name, @"summary": @"Your own preset, with every setting of the Mixer, Router and Settings tabs.", @"settings": s ?: @{}}]; i.enabled = s != nil; i.state = s && IsActive(s, d); }
-    [m addItem:NSMenuItem.separatorItem]; [self add:@"Save Preset\u2026" action:@selector(save:) what:nil].enabled = d != nil; [self add:@"Load Preset from File\u2026" action:@selector(open:) what:nil].enabled = d != nil;
+    BOOL ours = d.model != PF610; NSString *tabs = ours ? @"Mixer, Router and Settings tabs" : @"mixers and the Settings tab";
+    if (ours) for (NSDictionary *p in MXPresets()) { NSMenuItem *i = [self add:p[@"name"] action:@selector(load:) what:p]; i.enabled = d != nil; i.state = d && IsActive(p[@"settings"], d); i.toolTip = p[@"summary"]; }
+    NSArray *own = OwnNames(d); if (own.count && ours) [m addItem:NSMenuItem.separatorItem];
+    for (NSString *name in own) { NSDictionary *s = d ? FromFile(OwnFile(name, d), d) : nil; NSMenuItem *i = [self add:name action:@selector(load:) what:@{@"name": name, @"summary": [NSString stringWithFormat:@"Your own preset, with every setting of the %@.", tabs], @"settings": s ?: @{}}]; i.enabled = s != nil; i.state = s && IsActive(s, d); }
+    if (m.numberOfItems) [m addItem:NSMenuItem.separatorItem]; [self add:@"Save Preset\u2026" action:@selector(save:) what:nil].enabled = d != nil; [self add:@"Load Preset from File\u2026" action:@selector(open:) what:nil].enabled = d != nil;
     if (own.count) [self add:@"Show My Presets in Finder" action:@selector(show:) what:nil];
-    [m addItem:NSMenuItem.separatorItem]; [self add:@"Reset to Factory Settings\u2026" action:@selector(load:) what:@{@"name": @"the factory settings", @"summary": @"Everything in the Mixer, Router and Settings tabs goes back to M-Audio's own values, standalone mode included.", @"settings": d ? Factory(d) : @{}}].enabled = d != nil;
+    [m addItem:NSMenuItem.separatorItem]; [self add:@"Reset to Factory Settings\u2026" action:@selector(load:) what:@{@"name": @"the factory settings", @"summary": [NSString stringWithFormat:@"Everything in the %@ goes back to M-Audio's own values, standalone mode included.", tabs], @"settings": d ? Factory(d) : @{}}].enabled = d != nil;
     [self add:@"Back to Before the Preset" action:@selector(load:) what:@{@"name": @"the settings from before the preset", @"summary": @"Everything goes back to how it was when the last preset was loaded.", @"settings": b ?: @{}}].enabled = b && !IsActive(b, d);
+    if (!ours) return;
     [m addItem:NSMenuItem.separatorItem]; NSMenu *guides = [NSMenu new]; [m addItemWithTitle:@"Routing Guides (PDF)" action:NULL keyEquivalent:@""].submenu = guides;
     for (NSDictionary *p in MXPresets()) { NSMenuItem *i = [guides addItemWithTitle:p[@"name"] action:@selector(guide:) keyEquivalent:@""]; i.target = self; i.representedObject = p[@"guide"]; }
 }
@@ -100,15 +106,15 @@ NSString *MXAskForName(NSString *title, NSString *text, NSString *kind, NSString
     if (!Load(p[@"settings"], w.deviceModel)) { NSAlert *e = [NSAlert new]; e.messageText = @"The preset was not loaded."; e.informativeText = @"The settings of now could not be kept, so there would be no way back."; [e runModal]; }
 }
 - (void)save:(NSMenuItem *)i {
-    NSString *name = MXAskForName(@"Save the settings as a preset", @"It keeps everything in the Mixer, Router and Settings tabs as it is now.", @"A preset", Folder());
-    if (name && !SaveOwn(name, _window().deviceModel)) { NSAlert *e = [NSAlert new]; e.messageText = @"The preset was not saved."; [e runModal]; }
+    MXDeviceModel *d = _window().deviceModel; NSString *name = MXAskForName(@"Save the settings as a preset", [NSString stringWithFormat:@"It keeps everything in the %@ as it is now.", d.model == PF610 ? @"mixers and the Settings tab" : @"Mixer, Router and Settings tabs"], @"A preset", Folder(d));
+    if (name && !SaveOwn(name, d)) { NSAlert *e = [NSAlert new]; e.messageText = @"The preset was not saved."; [e runModal]; }
 }
 - (void)open:(NSMenuItem *)i {
-    NSOpenPanel *o = [NSOpenPanel openPanel]; o.allowedFileTypes = @[@"plist"]; o.directoryURL = [NSURL fileURLWithPath:Folder()]; o.message = @"Choose a preset or a settings file"; [NSApp activateIgnoringOtherApps:YES]; if ([o runModal] != NSModalResponseOK) return;
-    NSDictionary *s = FromFile(o.URL.path, _window().deviceModel); if (!s) { NSAlert *e = [NSAlert new]; e.messageText = @"This file holds no ProFire settings."; [e runModal]; return; }
+    NSOpenPanel *o = [NSOpenPanel openPanel]; o.allowedFileTypes = @[@"plist"]; o.directoryURL = [NSURL fileURLWithPath:Folder(_window().deviceModel)]; o.message = @"Choose a preset or a settings file"; [NSApp activateIgnoringOtherApps:YES]; if ([o runModal] != NSModalResponseOK) return;
+    NSDictionary *s = FromFile(o.URL.path, _window().deviceModel); if (!s) { NSAlert *e = [NSAlert new]; e.messageText = [NSString stringWithFormat:@"This file holds no settings of a %@.", _window().deviceModel.displayName]; [e runModal]; return; }
     NSMenuItem *x = [NSMenuItem new]; x.representedObject = @{@"name": o.URL.lastPathComponent.stringByDeletingPathExtension, @"summary": @"Settings from a file.", @"settings": s}; [self load:x];
 }
-- (void)show:(NSMenuItem *)i { [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:Folder()]]; }
+- (void)show:(NSMenuItem *)i { [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:Folder(_window().deviceModel)]]; }
 - (void)guide:(NSMenuItem *)i { NSString *f = [NSBundle.mainBundle pathForResource:i.representedObject ofType:nil inDirectory:@"Routing guides"]; if (!f || ![NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:f]]) NSBeep(); }
 @end
 
@@ -142,15 +148,15 @@ int MXTestPresets(MXPanelWindowController *w) {
     }
     /* The user's own, under a name nobody has. */
     NSString *mine = [NSString stringWithFormat:@"panel test %d", getpid()]; NSMutableDictionary *g = d.persistent.content[@"generalSettings"], *strip = d.persistent.content[@"channelPairs"][3];
-    [g setValue:@30 forKey:@"outputRoutingPair4"]; [g setValue:@(1) forKey:PFMuteKey]; [strip setValue:@-12.5f forKey:@"levelR"]; [strip setValue:@"Vox / 1" forKey:@"labelL"]; is(@"saves", SaveOwn(mine, d)); is(@"is listed", [OwnNames() containsObject:mine]);
+    [g setValue:@30 forKey:@"outputRoutingPair4"]; [g setValue:@(1) forKey:PFMuteKey]; [strip setValue:@-12.5f forKey:@"levelR"]; [strip setValue:@"Vox / 1" forKey:@"labelL"]; is(@"saves", SaveOwn(mine, d)); is(@"is listed", [OwnNames(d) containsObject:mine]);
     is(@"reset", Load(Factory(d), d) && [g[@"outputRoutingPair1"] intValue] == 35 && [g[@"outputRoutingPair4"] intValue] == 18 && [strip[@"levelR"] doubleValue] == 0 && [strip[@"labelL"] isEqual:@"7"] && [g[PFMuteKey] intValue] == 0 && [g[@"masterVolumeKnobAnalogOut1_2"] intValue] == 1);
-    [pm menuNeedsUpdate:pm.menu]; is(@"reset is known as it is", IsActive(Factory(d), d) && ![pm.menu itemWithTitle:mine].state); NSDictionary *back = FromFile(OwnFile(mine), d);
+    [pm menuNeedsUpdate:pm.menu]; is(@"reset is known as it is", IsActive(Factory(d), d) && ![pm.menu itemWithTitle:mine].state); NSDictionary *back = FromFile(OwnFile(mine, d), d);
     is(@"loads", back && Load(back, d) && [g[@"outputRoutingPair4"] intValue] == 30 && [strip[@"levelR"] doubleValue] == -12.5 && [strip[@"labelL"] isEqual:@"Vox / 1"]); is(@"a saved preset never mutes", [g[PFMuteKey] intValue] == 0); [pm menuNeedsUpdate:pm.menu]; is(@"is checked", [pm.menu itemWithTitle:mine].state == 1);
     is(@"and the reset can be undone", IsActive(Backup(d), d) == NO); is(@"names", [CleanName(@" ../a/b ") isEqual:@"-a-b"] && !CleanName(@"  ") && !CleanName(@"..."));
-    [@{@"generalSettings": @{@"outputRoutingPair1": @"x", @"outputRoutingPair2": @20, @"inputChannelOrdering": @[@1, @1, @1, @1], @"junk": @1}, @"channelPairs": @5} writeToFile:OwnFile(mine) atomically:YES]; NSDictionary *odd = FromFile(OwnFile(mine), d);
-    is(@"of a damaged file only what makes sense", [odd isEqual:@{@"generalSettings": @{@"outputRoutingPair2": @20}}]); [@{@"other": @1} writeToFile:OwnFile(mine) atomically:YES]; is(@"another program's file", !FromFile(OwnFile(mine), d)); unlink(OwnFile(mine).fileSystemRepresentation);
+    [@{@"generalSettings": @{@"outputRoutingPair1": @"x", @"outputRoutingPair2": @20, @"inputChannelOrdering": @[@1, @1, @1, @1], @"junk": @1}, @"channelPairs": @5} writeToFile:OwnFile(mine, d) atomically:YES]; NSDictionary *odd = FromFile(OwnFile(mine, d), d);
+    is(@"of a damaged file only what makes sense", [odd isEqual:@{@"generalSettings": @{@"outputRoutingPair2": @20}}]); [@{@"other": @1} writeToFile:OwnFile(mine, d) atomically:YES]; is(@"another program's file", !FromFile(OwnFile(mine, d), d)); unlink(OwnFile(mine, d).fileSystemRepresentation);
     [d setSource:30 in:MXRouteOutputs channel:1]; [d setSource:29 in:MXRouteInputs channel:3]; is(@"mono routes: not the preset any more", !IsActive(MXPresets()[0][@"settings"], d) && SaveOwn(mine, d)); [g setValue:@12 forKey:@"syncSource"];
     is(@"a preset without any takes them away", Load(MXPresets()[0][@"settings"], d) && [d sourceIn:MXRouteOutputs channel:1] == 29 && [d sourceIn:MXRouteInputs channel:3] == 3 && IsActive(MXPresets()[0][@"settings"], d));
-    is(@"the user's own keep them", Load(FromFile(OwnFile(mine), d), d) && [d sourceIn:MXRouteOutputs channel:1] == 30 && [d sourceIn:MXRouteInputs channel:3] == 29); unlink(OwnFile(mine).fileSystemRepresentation);
+    is(@"the user's own keep them", Load(FromFile(OwnFile(mine, d), d), d) && [d sourceIn:MXRouteOutputs channel:1] == 30 && [d sourceIn:MXRouteInputs channel:3] == 29); unlink(OwnFile(mine, d).fileSystemRepresentation);
     unlink(BackupFile(d).fileSystemRepresentation); printf("presets: %d checks, %d wrong\n", n, bad); return bad != 0;
 }

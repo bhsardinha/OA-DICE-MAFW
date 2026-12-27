@@ -85,11 +85,18 @@ int main(int argc, char **argv) { @autoreleasepool {
     CHECK([[NSString stringWithContentsOfFile:[file stringByAppendingString:@".damaged"] encoding:NSUTF8StringEncoding error:NULL] isEqual:@"junk"]);
     unlink(file.fileSystemRepresentation); unlink([file stringByAppendingString:@".damaged"].fileSystemRepresentation);
 
-    uint16_t pk[PFMeters]; int lv[PFMeters]; uint32_t section[72]; PFRouting pr = PFMakeRouting(f, PF2626, 44100);         /* found by destination, whatever stands around them */
-    for (uint32_t i = 0; i < 72; i++) section[i] = pr.route[i] | (i >= 52 ? (i - 51) << 16 : 0xfff0000); PFFindPeaks(section, 72, pk); for (int i = 0; i < PFMeters; i++) CHECK(pk[i] == i + 1);
-    for (int i = 0; i < PFMeters; i++) pk[i] = 2048; pk[1] = 0; pk[2] = 4095; PFMeterLevels(pk, f, lv); CHECK(lv[0] == -6 && lv[1] == -64 && lv[2] == 0 && lv[19] == -6);
+    uint16_t pk[PFMeters]; int lv[PFShownMeters]; uint32_t section[72]; PFRouting pr = PFMakeRouting(f, PF2626, 44100);         /* found by destination, whatever stands around them */
+    for (uint32_t i = 0; i < 72; i++) section[i] = pr.route[i] | (i >= 52 ? (i - 51) << 16 : 0xfff0000); PFFindPeaks(section, 72, pk); for (int i = 0; i < PFMeters; i++) CHECK(pk[i] == (i < PFShownMeters ? i + 1 : 0));
+    for (int i = 0; i < PFMeters; i++) pk[i] = 2048; pk[1] = 0; pk[2] = 4095; PFMeterLevels(pk, f, PF2626, 0, lv); CHECK(lv[0] == -6 && lv[1] == -64 && lv[2] == 0 && lv[19] == -6);
     NSMutableDictionary *pf = [with(f, @{@"metersPostFader": @1}) mutableCopy]; NSMutableArray *pc = [f[@"channelPairs"] mutableCopy]; pc[0] = PFMergeSettings(pc[0], @{@"levelL": @-20}); pc[2] = PFMergeSettings(pc[2], @{@"muteR": @1}); pf[@"channelPairs"] = pc;
-    PFMeterLevels(pk, pf, lv); CHECK(lv[0] <= -28 && lv[0] >= -30 && lv[4] <= -8 && lv[5] == -64 && lv[18] == -6);
+    PFMeterLevels(pk, pf, PF2626, 0, lv); CHECK(lv[0] <= -28 && lv[0] >= -30 && lv[4] <= -8 && lv[5] == -64 && lv[18] == -6);
+    pr = PFMakeRouting(s, PF610, 44100); for (uint32_t i = 0; i < pr.count; i++) section[i] = pr.route[i] | (i >= 16 ? (i - 15) << 16 : 0xfff0000); PFFindPeaks(section, pr.count, pk);      /* the 610: 16 inputs, five outputs */
+    for (int i = 0; i < 16; i++) CHECK(pk[i] == i + 1); CHECK(!pk[16] && !pk[17]); for (int i = 0; i < 10; i++) CHECK(pk[18 + i] == 17 + i);
+    for (int i = 0; i < 10; i++) pk[18 + i] = (uint16_t)(4095 >> i / 2); for (int m = 0; m < 5; m++) { PFMeterLevels(pk, s, PF610, m, lv); CHECK(lv[18] == -6 * m && lv[19] == -6 * m); }
+    NSDictionary *hi = with(s, @{@"sampleRate": @192000, @"activeMixerAt192kHz1": @3, @"activeMixerAt192kHz2": @1}); const int at192[5] = {-64, -6, -64, 0, -64}; for (int m = 0; m < 5; m++) { PFMeterLevels(pk, hi, PF610, m, lv); CHECK(lv[18] == at192[m]); }
+    PFMakeMixer(hi, PF610, 192000, q); CHECK(q[12] == 16384 && q[2 * 18 + 8] == 16384 && q[3 * 18 + 9] == 16384 && !q[4 * 18 + 10]);      /* mixer78 plays returns 7/8 on the first pair, mixer34 returns 3/4 on the second */
+    { NSMutableDictionary *m34 = [s[@"mixer34"] mutableCopy]; NSMutableArray *c = [m34[@"channelPairs"] mutableCopy]; c[0] = PFMergeSettings(c[0], @{@"soloL": @1}); m34[@"channelPairs"] = c; NSDictionary *one = PFMergeSettings(with(s, @{@"metersPostFader": @1}), @{@"mixer34": m34});
+      for (int i = 0; i < 18; i++) pk[i] = 4095; PFMeterLevels(pk, one, PF610, 1, lv); CHECK(lv[8] == -64); PFMeterLevels(pk, one, PF610, 0, lv); CHECK(lv[6] >= -1 && lv[8] == -64 && lv[0] == -64); PFMeterLevels(pk, s, PF610, 0, lv); CHECK(lv[8] == 0); }      /* a solo belongs to its mixer */
     PFPublishPeaks(77, pk); uint16_t back[PFMeters]; CHECK(PFReadPeaks(77, back) && !memcmp(back, pk, sizeof pk) && !PFReadPeaks(78, back)); usleep(600000); CHECK(!PFReadPeaks(77, back));
 
     __block uint32_t got[PFMixerSize] = {0}; __block int came = 0; uint32_t *out = got; CHECK(!PFSendMixer(0x7e57, q));               /* the direct line for faders */

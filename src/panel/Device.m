@@ -7,7 +7,8 @@
     NSString *dir = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"Devices"];
     NSDictionary *about = [NSDictionary dictionaryWithContentsOfFile:[dir stringByAppendingFormat:@"/%@.plist", name]];
     _factory = [NSDictionary dictionaryWithContentsOfFile:[dir stringByAppendingFormat:@"/%@ factory settings.plist", name]];
-    if (_factory) _factory = PFMergeSettings(_factory, @{@"generalSettings": PFMonoDefaults()});       /* ours, all off */
+    _model = [about[@"deviceModelID"] isEqual:@"com.m-audio.profire610"] ? PF610 : PF2626;
+    if (_factory && _model == PF2626) _factory = PFMergeSettings(_factory, @{@"generalSettings": PFMonoDefaults()});       /* ours, all off */
     if (!about || !_factory) { NSLog(@"no description or factory settings for %@", name); return nil; }
     _about = [about mutableCopy]; _about[@"GUID"] = @(guid);
     NSDictionary *all = saved ? PFMergeSettings(_factory, saved) : _factory;
@@ -17,6 +18,7 @@
     return self;
 }
 - (NSString *)displayName { return _about[@"displayName"]; }
+- (NSDictionary *)mixer:(int)i { return _model == PF610 ? [_persistent.content valueForKey:PFMixerName(i)] : _persistent.content; }
 - (BOOL)syncLocked { return [_about[@"syncLocked"] boolValue]; }
 - (void)setSyncLocked:(BOOL)on { if (on == self.syncLocked) return; [self willChangeValueForKey:@"syncLocked"]; _about[@"syncLocked"] = @(on); [self didChangeValueForKey:@"syncLocked"]; }
 + (BOOL)automaticallyNotifiesObserversForKey:(NSString *)k { return ![k isEqual:@"syncLocked"] && [super automaticallyNotifiesObserversForKey:k]; }

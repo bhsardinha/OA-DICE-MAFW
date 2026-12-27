@@ -14,15 +14,15 @@ NSDictionary *PFDifference(NSDictionary *old, NSDictionary *now);
 BOOL PFChangeSettings(NSString *path, NSDictionary *changes, NSError **error);
 void PFObserve(NSString *name, id observer, SEL selector);
 
-/* Live meters. The panel asks again every second while they are on screen; the Agent reads the unit 60 times a second (the
+/* Live meters, PFMeters of them. The panel asks again every second while they are on screen; the Agent reads the unit 60 times a second (the
    original: 15) and stops when nobody has asked for a while. The levels go through shared memory, so nothing is written to disk. Each reading is announced,
    and the panel draws it then: there is one clock, the Agent's. */
 extern NSString *const PFMetersWanted;                                  /* distributed notification; object: the GUID in hexadecimal */
 void PFTell(NSString *notification, NSString *object);
-void PFPublishPeaks(uint64_t guid, const uint16_t peak[20]);
+void PFPublishPeaks(uint64_t guid, const uint16_t peak[28]);
 void PFOnPeaks(void (^news)(void));                                    /* called on the main queue after each reading */
 void PFUseOwnPeaks(void);                                             /* for tests: memory that no running Agent writes to; call it first */
-BOOL PFReadPeaks(uint64_t guid, uint16_t peak[20]);                     /* NO: none from this unit in the last half second */
+BOOL PFReadPeaks(uint64_t guid, uint16_t peak[28]);                     /* NO: none from this unit in the last half second */
 
 /* A fader on the move: the mixer's coefficients go straight to the Agent, which listens as long as the unit is there. The file follows when the hand rests. */
 id PFListenForMixer(uint64_t guid, void (^take)(const uint32_t *coefficients));      /* ends when the result is let go */

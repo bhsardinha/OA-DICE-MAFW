@@ -14,7 +14,7 @@ extern NSString *const MXPanelStyleChanged;
 @property (nonatomic, readonly) MXDeviceModel *deviceModel;          /* nil: no interface */
 @property (nonatomic, readonly) BOOL connected;
 @property (nonatomic, readonly) NSMenu *presetsMenu;
-- (void)openPanelAtTab:(NSString *)label;                            /* nil: the tab it had */
+- (void)openPanelAtTab:(NSString *)key;                              /* nil: the tab it had */
 - (void)presentationChanged;
 @end
 

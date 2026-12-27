@@ -154,16 +154,16 @@ static uint32_t gain(float dB) { return dB >= -84 ? (uint32_t)(pow(10, dB / 20) 
 void PFFindPeaks(const uint32_t *section, uint32_t count, uint16_t peak[PFMeters]) {
     memset(peak, 0, PFMeters * sizeof *peak);
     for (uint32_t i = 0; i < count; i++) {
-        uint32_t d = section[i] & 0xff; int m = d >> 4 == 2 ? (int)d - 0x20 : d == 0x30 || d == 0x31 ? (int)d - 0x20 : d == 0xf0 || d == 0xf1 ? (int)d - 0xf0 + PFMixerInputs : -1;
+        uint32_t d = section[i] & 0xff; int m = d >> 4 == 2 ? (int)d - 0x20 : d == 0x30 || d == 0x31 ? (int)d - 0x20 : d >= 0xf0 && d < 0xf0 + 2 * PF610Mixers ? (int)d - 0xf0 + PFMixerInputs : -1;
         if (m >= 0) peak[m] = section[i] >> 16 & 0xfff;
     }
 }
-/* -[MXProFire2626Device peakMeterAtIndex:forMixer:] and -[MXDeviceModel applyPostFaderScalingToSample:...]. Mixer Out is always as the unit measures it. */
-void PFMeterLevels(const uint16_t peak[PFMeters], NSDictionary *settings, int dB[PFMeters]) {
-    NSArray *pairs = settings[@"channelPairs"]; BOOL post = num(settings[@"generalSettings"], @"metersPostFader") > 0, anySolo = NO;
+/* -[MXProFire2626Device peakMeterAtIndex:forMixer:], the 610's and -[MXDeviceModel applyPostFaderScalingToSample:...]. Mixer Out is always as the unit measures it. */
+void PFMeterLevels(const uint16_t peak[PFMeters], NSDictionary *settings, int model, int mixer, int dB[PFShownMeters]) {
+    NSDictionary *general = settings[@"generalSettings"]; NSArray *pairs = (model == PF610 ? settings[PFMixerName(mixer)] : settings)[@"channelPairs"]; int slot = PFMixerSlot(general, model, mixer, num(general, @"sampleRate")); BOOL post = num(settings[@"generalSettings"], @"metersPostFader") > 0, anySolo = NO;
     for (NSDictionary *p in pairs) if (num(p, @"soloL") > 0 || num(p, @"soloR") > 0) anySolo = YES;
-    for (int i = 0; i < PFMeters; i++) {
-        double v = peak[i] ? ceil(20 * log10(peak[i] / 4095.0)) : -64;
+    for (int i = 0; i < PFShownMeters; i++) {
+        int p0 = i < PFMixerInputs ? i : i + 2 * slot, level = slot < 0 && i >= PFMixerInputs ? 0 : peak[p0]; double v = level ? ceil(20 * log10(level / 4095.0)) : -64;
         if (post && i < PFMixerInputs && i / 2 < (int)pairs.count) {
             NSDictionary *p = pairs[i / 2]; BOOL r = i & 1; float g[2]; panGain(num(p, r ? @"panR" : @"panL"), &g[0], &g[1]);
             v += g[r] + [p[r ? @"levelR" : @"levelL"] floatValue];
@@ -171,6 +171,13 @@ void PFMeterLevels(const uint16_t peak[PFMeters], NSDictionary *settings, int dB
         }
         dB[i] = (int)MAX(-64, MIN(0, v));
     }
+}
+
+NSString *PFMixerName(int m) { return @[@"mixer12", @"mixer34", @"mixer56", @"mixer78", @"mixer910"][MAX(0, MIN(PF610Mixers - 1, m))]; }
+int PFMixerCount(int model) { return model == PF610 ? PF610Mixers : 1; }
+int PFMixerSlot(NSDictionary *g, int model, int m, int rate) {
+    if (model != PF610 || rate <= 96000) return m;
+    return m == num(g, @"activeMixerAt192kHz1") ? 0 : m == num(g, @"activeMixerAt192kHz2") ? 1 : -1;
 }
 
 /* -[MXDICEFireWireDevice adjustLevelAtMixerOutPair:channel:masterPaiSettings:channelPairSettings:mixerName:] */
@@ -192,12 +199,7 @@ static void mixPair(NSDictionary *mixer, int outPair, uint32_t *q) {
 void PFMakeMixer(NSDictionary *settings, int model, int rate, uint32_t q[PFMixerSize]) {
     memset(q, 0, PFMixerSize * sizeof *q); NSDictionary *g = settings[@"generalSettings"];
     if (model == PF610) {                                               /* -[MXDICEFireWireDevice adjustLevelForMixer:channel:] */
-        NSArray *names = @[@"mixer12", @"mixer34", @"mixer56", @"mixer78", @"mixer910"];
-        for (int i = 0; i < 5; i++) {
-            int out = i;
-            if (rate > 96000) { if (i == num(g, @"activeMixerAt192kHz1")) out = 0; else if (i == num(g, @"activeMixerAt192kHz2")) out = 1; else continue; }
-            if (settings[names[i]]) mixPair(settings[names[i]], out, q);
-        }
+        for (int i = 0; i < PF610Mixers; i++) { int out = PFMixerSlot(g, model, i, rate); NSDictionary *m = settings[PFMixerName(i)]; if (out >= 0 && m) mixPair(m, out, q); }
         return;
     }
     mixPair(settings, 0, q);
