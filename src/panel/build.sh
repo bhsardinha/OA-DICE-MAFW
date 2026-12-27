@@ -7,9 +7,9 @@ ORIGINAL=${1:-"originals/official-2.4.4/expanded/com.m-audio.profire.macos.insta
 DONE="$O/OA DICE MAFW.app"; APP="$O/new/OA DICE MAFW.app"; R="$APP/Contents/Resources"
 [ -d "$ORIGINAL/Contents/Resources" ] || { echo "original panel not found: $ORIGINAL"; exit 1; }
 rm -rf "$O/new"; mkdir -p "$APP/Contents/MacOS" "$R"
-( cd "$ORIGINAL/Contents/Resources" && tar cf - --exclude '*.mpffw' --exclude 'FirmwareUpgrade.nib' --exclude 'DebugInspector.nib' . ) | tar xf - -C "$R"
+( cd "$ORIGINAL/Contents/Resources" && tar cf - --exclude '*.mpffw' --exclude 'FirmwareUpgrade.nib' --exclude 'DebugInspector.nib' --exclude application.icns . ) | tar xf - -C "$R"
 chmod -R u+w "$R"; cp src/panel/Info.plist "$APP/Contents/Info.plist"; [ -z "${FLAGS[*]-}" ] || /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.openaudio.dice.panel.test" "$APP/Contents/Info.plist"      # macOS keeps preferences by this name, whatever the home folder
-cp src/panel/FAQ.html src/panel/Presets.plist "$R/"; mkdir "$R/Routing guides"; cp docs/routing/*.pdf "$R/Routing guides/"
+cp src/panel/FAQ.html src/panel/Presets.plist src/panel/AppIcon.icns "$R/"; mkdir "$R/Routing guides"; cp docs/routing/*.pdf "$R/Routing guides/"
 clang -fobjc-arc -O2 -Wall -Wno-deprecated-declarations -arch x86_64 -mmacosx-version-min=10.13 -framework Cocoa -framework IOKit -Wl,-dead_strip ${FLAGS[@]+"${FLAGS[@]}"} \
   src/panel/*.m src/agent/ProFire{Model,Settings}.m -o "$APP/Contents/MacOS/OA DICE MAFW"
 codesign -s - -f "$APP" 2>/dev/null

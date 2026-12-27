@@ -5,7 +5,7 @@ set -euo pipefail; cd "$(dirname "$0")/../.."
 V=$(cat VERSION); O=build/installer; R=$O/root; S=$O/scripts; K=M-AudioFireWireDICE.kext; PB=/usr/libexec/PlistBuddy; EXE=Contents/MacOS/M-AudioFireWireDICEU
 P=originals/official-2.4.4/expanded/com.m-audio.profire.macos.installer_0.pkg/Payload; [ -d "$P" ] || { echo "M-Audio's package is not in originals/"; exit 1; }
 CLASSIC=549cfcb394b047e48bc1f440cef25100ae0113a395082bd24f6a64035abaa3d4; MODERN=a22e9b8d7d08bb33d160814576031ebab79ae1abfa2f35a73a1a7b66a0620fa7       # the 2.8.2 that was tried on the units
-rm -rf $O; mkdir -p "$R/Library/Application Support/M-Audio" "$R/Library/Application Support/OpenAudio/DICE MAFW" "$R/Library/LaunchAgents" "$R/Library/Audio/MIDI Drivers" $R/Applications $S/drivers/{classic,modern} $O/resources $O/dmg
+rm -rf $O; mkdir -p "$R/Library/Application Support/M-Audio" "$R/Library/Application Support/OpenAudio/DICE MAFW" "$R/Library/LaunchAgents" "$R/Library/Audio/MIDI Drivers" $R/Applications $S/drivers/{classic,modern} $O/resources $O/dmg $O/icons; KIT=src/installer/oakit      # the look of every OpenAudio disk image
 
 src/agent/build.sh > $O/agent.log 2>&1 || { tail -5 $O/agent.log; exit 1; }
 src/panel/build.sh > $O/panel.log 2>&1 || { tail -5 $O/panel.log; exit 1; }
@@ -27,9 +27,11 @@ D=$($PB -c 'Print :CFBundleVersion' $S/drivers/modern/$K/Contents/Info.plist); f
 productbuild --distribution $O/distribution.xml --resources $O/resources --package-path $O "$O/dmg/OA-DICE-MAFW-$V.pkg" > /dev/null
 
 U="$O/dmg/Uninstall OA DICE MAFW.app"; mkdir -p "$U/Contents/MacOS" "$U/Contents/Resources"; cp src/installer/uninstall.sh "$U/Contents/Resources/"
+$KIT/python $KIT/icon.py badge src/panel/AppIcon.png $O/icons; cp $O/icons/UninstallIcon.icns "$U/Contents/Resources/"
 clang -fobjc-arc -O2 -Wall -Wno-deprecated-declarations -arch x86_64 -mmacosx-version-min=10.13 -framework Cocoa src/installer/Uninstaller.m -o "$U/Contents/MacOS/Uninstall OA DICE MAFW"
-for kv in "CFBundleExecutable Uninstall OA DICE MAFW" "CFBundleName Uninstall OA DICE MAFW" "CFBundleIdentifier com.openaudio.dice.uninstaller" "CFBundlePackageType APPL" "CFBundleShortVersionString $V" "CFBundleVersion 1" "LSMinimumSystemVersion 10.13" "NSPrincipalClass NSApplication"; do
+for kv in "CFBundleExecutable Uninstall OA DICE MAFW" "CFBundleName Uninstall OA DICE MAFW" "CFBundleIdentifier com.openaudio.dice.uninstaller" "CFBundleIconFile UninstallIcon" "CFBundlePackageType APPL" "CFBundleShortVersionString $V" "CFBundleVersion 1" "LSMinimumSystemVersion 10.13" "NSPrincipalClass NSApplication"; do
   $PB -c "Add :${kv%% *} string ${kv#* }" "$U/Contents/Info.plist" > /dev/null; done
 codesign -s - -f "$U" 2>/dev/null
-hdiutil create -quiet -ov -volname "OA DICE MAFW $V" -srcfolder $O/dmg -format UDZO "$O/OA-DICE-MAFW-$V.dmg"; cp "$O/dmg/OA-DICE-MAFW-$V.pkg" $O/
+mv "$O/dmg/OA-DICE-MAFW-$V.pkg" $O/
+$KIT/python $KIT/dmg.py src/installer/dmg.json --version "$V" --icon src/panel/AppIcon.png --pkg "$O/OA-DICE-MAFW-$V.pkg" --uninstaller "$U" --out "$O/OA-DICE-MAFW-$V.dmg"
 ls -l $O/*.dmg $O/OA-*.pkg
